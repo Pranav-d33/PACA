@@ -4,3 +4,4 @@ Apart Research Rogue AI sprint entry (Dec 11-13 2026). Plan: `docs/paca-plan.pdf
 
 ## Preexisting (written before the sprint)
 - Repo scaffold and agent instructions only (AGENTS.md, TASKS.md, docs/). No implementation code.
+- paca/llm.py and its tests (T1)
