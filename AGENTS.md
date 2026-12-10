@@ -30,7 +30,7 @@ estimated cost. Raw LLM request/response logs go to `runs/<run_id>/llm.jsonl`, l
   - Groq, per ORGANIZATION per model: 30 req/min, 1K req/day, 8K tokens/min, **200K tokens/day**. The token/day cap binds first (~130 calls/day/model at ~1.5K tokens). Two keys only add capacity if they belong to different Groq orgs.
   - OpenRouter `:free`, per ACCOUNT: 20 req/min, **50 req/day** (1,000/day if the account ever bought ≥10 credits).
 - All LLM calls go through ONE client wrapper, `paca/llm.py`. It must:
-  - read keys only from env (`OPENROUTER_API_KEY_1/2`, `GROQ_API_KEY_1/2`) and rotate keys on 429 or quota errors;
+  - read keys only from env as numbered lists (`OPENROUTER_API_KEY_1..n`, `GROQ_API_KEY_1..n`, optional `GEMINI_API_KEY_1..n`, `NVIDIA_API_KEY_1..n`; discover any n), each with an optional `<NAME>_ACCOUNT` label; track limits per account/org label, not per key; rotate on 429 or quota errors;
   - enforce the allowlist and per-key RPM/TPM pacing (client-side rate limiter) so we never trip bans;
   - **cache** every call on disk keyed by sha256(provider, model, messages, params, seed): reruns must cost zero requests;
   - track daily requests and tokens per key and model, and stop cleanly with a clear message when a cap is reached;
