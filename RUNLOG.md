@@ -56,3 +56,7 @@ Run: https://modal.com/apps/pranav-d33/main/ap-HmqHlbHBC2U3QGqW4lFNbu
   ```
 - **Open issues / notes:**
   - Observed on the real `openai/gpt-oss-20b` call: with `max_tokens=16`, Groq puts output tokens into `reasoning` (`finish_reason="length"`, `response_text=""`). Future tasks (e.g. T6) should use a sufficient `max_tokens` budget (e.g. `>=256`) for reasoning models so final `content` is populated.
+
+## T1 verification (Claude, independent)
+- Re-ran tests: 16 passed. Hidden checks (not in repo): cache hit makes no network call; allowlist equals AGENTS.md; refuses openrouter/free, paid and unsuffixed models; rotates to a second account on 429; per-account daily cap (4 ok, 5th refused, no network); no secret in cache, logs, usage or reprs; no real key anywhere in repo outside .env.
+- Known: real Groq gpt-oss-20b call at max_tokens=16 returned empty text (reasoning tokens). T6 must budget max_tokens for reasoning.
