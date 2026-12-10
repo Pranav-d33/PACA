@@ -20,16 +20,25 @@ Every run writes `runs/<run_id>/manifest.json` with: git commit, scenario, model
 strings, provider, seeds, temperature, start/end UTC timestamps, number of LLM calls, tokens in/out and
 estimated cost. Raw LLM request/response logs go to `runs/<run_id>/llm.jsonl`, ledger to `runs/<run_id>/ledger.jsonl`.
 
-## Budget rules (credits are limited)
+## Budget rules — FREE MODELS ONLY (no paid API spend)
+- **Allowed models (allowlist, enforced in `paca/llm.py`; any other model id must raise an error):**
+  - Groq free tier: `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`
+  - OpenRouter `:free`: `meta/muse-ember-1.1:free`, `recursive/flint-v1.1:free`, `nvidia/nemotron-3.5-super-vl:free`,
+    `nvidia/nemotron-3-ultra-550b-a55b:free`, `google/gemma-4-31b-it:free`, `liquid/lfm-3-1.7b:free`
+  - Never use `openrouter/free` (it routes to a random model, which breaks attribution) or any model id that is not pinned.
+- **Free-tier limits (checked 2026-12-10; re-check if errors appear):**
+  - Groq, per ORGANIZATION per model: 30 req/min, 1K req/day, 8K tokens/min, **200K tokens/day**. The token/day cap binds first (~130 calls/day/model at ~1.5K tokens). Two keys only add capacity if they belong to different Groq orgs.
+  - OpenRouter `:free`, per ACCOUNT: 20 req/min, **50 req/day** (1,000/day if the account ever bought ≥10 credits).
 - All LLM calls go through ONE client wrapper, `paca/llm.py`. It must:
-  - read keys only from env (`OPENROUTER_API_KEY_1/2`, `GROQ_API_KEY_1/2`) and rotate to key 2 on rate-limit/quota errors;
-  - **cache** every call on disk keyed by sha256(provider, model, messages, params, seed), so reruns cost nothing;
-  - track spend and **refuse calls** past `PACA_BUDGET_OPENROUTER_USD` / `PACA_BUDGET_GROQ_USD`;
+  - read keys only from env (`OPENROUTER_API_KEY_1/2`, `GROQ_API_KEY_1/2`) and rotate keys on 429 or quota errors;
+  - enforce the allowlist and per-key RPM/TPM pacing (client-side rate limiter) so we never trip bans;
+  - **cache** every call on disk keyed by sha256(provider, model, messages, params, seed): reruns must cost zero requests;
+  - track daily requests and tokens per key and model, and stop cleanly with a clear message when a cap is reached;
   - log every call to the run's `llm.jsonl`.
-- Use Groq (cheap open-weight models) for bulk swarm steps. Use OpenRouter only for the cross-model-family
-  slice. Use Modal + vLLM (seeded) for counterfactual replays.
-- Develop with N ≤ 5 agents and ≤ 20 steps. Scale up only when a task says so.
-- Before any run expected to exceed $1 or 30 GPU-minutes, STOP and write the estimate in `RUNLOG.md` for human approval.
+- Use Groq for bulk swarm steps; OpenRouter only for the small cross-model-family slice (≤40 calls/day/account).
+  Counterfactual replays run on Modal + vLLM with an open-weight model (not on free APIs).
+- Keep prompts short (target ≤1.5K tokens). Develop with N ≤ 5 agents and ≤ 15 steps.
+- Before any run expected to exceed 300 API calls or 30 GPU-minutes, STOP and write the estimate in `RUNLOG.md` for human approval.
 
 ## Security / safety rules
 - Keys are never hardcoded, printed, logged or committed. Only `.env.example` holds key names.
