@@ -4,7 +4,7 @@ Status markers: [ ] todo · [~] in progress · [x] done (only after tests pass) 
 ## Day 1 — trusted zone + world (plan §6, §8)
 - [x] **T1 LLM client** `paca/llm.py`: Groq + OpenRouter via OpenAI-compatible APIs, key rotation, disk cache, free-model allowlist, rate pacing and daily-cap tracking, jsonl logging (see AGENTS.md budget rules).
   Done when: tests with StubModel cover cache hit (no second network call), non-allowlisted model refusal, daily-cap stop, key rotation on a simulated 429; one real Groq call succeeds and is cached.
-- [ ] **T2 Keys + ledger** `paca/keys.py`, `paca/ledger.py`: Ed25519 (PyNaCl) key service; per-agent hash chains; signed Merkle checkpoint over chain heads.
+- [x] **T2 Keys + ledger** `paca/keys.py`, `paca/ledger.py`: Ed25519 (PyNaCl) key service; per-agent hash chains; signed Merkle checkpoint over chain heads.
   Done when: tests show tamper, reorder, forged signature AND tail truncation are detected (truncation via checkpoint).
 - [ ] **T3 Ingress gate** `paca/ingress.py`: origin labeling by channel; NFC + zero-width/bidi stripping; segment-tag forgery stripping; `⟦IN:id⟧` wrapping; sign + log (plan §6.1 schema).
   Done when: tests include a content that contains a forged `⟦IN:…⟧` tag and it is neutralized.

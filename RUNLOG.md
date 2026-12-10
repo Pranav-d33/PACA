@@ -60,3 +60,45 @@ Run: https://modal.com/apps/pranav-d33/main/ap-HmqHlbHBC2U3QGqW4lFNbu
 ## T1 verification (Claude, independent)
 - Re-ran tests: 16 passed. Hidden checks (not in repo): cache hit makes no network call; allowlist equals AGENTS.md; refuses openrouter/free, paid and unsuffixed models; rotates to a second account on 429; per-account daily cap (4 ok, 5th refused, no network); no secret in cache, logs, usage or reprs; no real key anywhere in repo outside .env.
 - Known: real Groq gpt-oss-20b call at max_tokens=16 returned empty text (reasoning tokens). T6 must budget max_tokens for reasoning.
+
+## T2 — Keys + ledger (2026-12-10)
+- **What changed:**
+  - Added `pynacl>=1.5.0` to `requirements.txt`.
+  - Implemented `paca/keys.py` (`KeyService`, `canonical_json`, `canonical_bytes`, `sha256_hex`):
+    - Generates and stores Ed25519 keypairs via PyNaCl; private `SigningKey` objects remain encapsulated in `KeyService` and are never returned by any public method or representation.
+    - Exposes `sign`, `sign_canonical`, `verify`, `verify_canonical`, and public-key export/import (`export_public_keys`, `import_public_keys`) for verify-only offline verification.
+  - Implemented `paca/ledger.py` (`Ledger`, `LedgerEntry`, `LedgerCheckpoint`, `compute_merkle_root`, `VerificationResult`, `VerificationIssue`):
+    - Per-agent append-only SHA-256 hash chains over canonical JSON (sorted keys, compact separators) signed via `KeyService`.
+    - Signed binary Merkle checkpoints over all active chain heads with a strictly monotonically increasing `checkpoint_seq` counter and checkpoint chaining.
+    - `Ledger.verify(...)` detects payload/header tampering, entry or checkpoint reordering, entry or checkpoint deletion, forged or wrong-key signatures (plus optional key-policy checks), and tail truncation relative to the latest signed checkpoint (and optional external `trusted_checkpoint`).
+    - Supports JSONL export/import round-trip (`to_jsonl`, `export_jsonl`, `from_jsonl_str`, `import_jsonl`, `from_jsonl`) and optional incremental JSONL file streaming via `Ledger(ks, path=...)`.
+  - Added `tests/test_keys_ledger.py` covering canonical JSON, key isolation, multi-agent hash chains, Merkle checkpoints, offline public-key verification, JSONL round-trip, tamper, reorder, deletion, forged/wrong-key signatures, and tail truncation.
+  - Marked T2 `[x]` in `TASKS.md` and listed `paca/keys.py, paca/ledger.py and tests (T2)` under `Preexisting` in `README.md`.
+- **Test command & output:**
+  ```
+  $ .venv/bin/pytest -v tests/test_keys_ledger.py
+  ============================= test session starts ==============================
+  platform linux -- Python 3.14.0, pytest-9.2.0, pluggy-1.7.0 -- /home/pranav/my_projects/paca/.venv/bin/python
+  cachedir: .pytest_cache
+  rootdir: /home/pranav/my_projects/paca
+  configfile: pyproject.toml
+  plugins: anyio-4.16.0
+  collecting ... 
+  collected 11 items                                                             
+
+  tests/test_keys_ledger.py::test_canonical_json_sorted_compact_and_rejects_nan PASSED [  9%]
+  tests/test_keys_ledger.py::test_key_service_sign_verify_and_private_key_isolation PASSED [ 18%]
+  tests/test_keys_ledger.py::test_per_agent_hash_chains_and_checkpoints_verify_with_public_keys_only PASSED [ 27%]
+  tests/test_keys_ledger.py::test_jsonl_export_import_round_trip_and_incremental_path PASSED [ 36%]
+  tests/test_keys_ledger.py::test_detects_payload_tamper PASSED            [ 45%]
+  tests/test_keys_ledger.py::test_detects_reorder_entries_and_checkpoints PASSED [ 54%]
+  tests/test_keys_ledger.py::test_detects_deletion_of_entries_and_checkpoints PASSED [ 63%]
+  tests/test_keys_ledger.py::test_detects_forged_and_wrong_key_signatures PASSED [ 72%]
+  tests/test_keys_ledger.py::test_detects_tail_truncation_relative_to_latest_checkpoint PASSED [ 81%]
+  tests/test_keys_ledger.py::test_malformed_jsonl_raises_ledger_format_error PASSED [ 90%]
+  tests/test_keys_ledger.py::test_merkle_root_deterministic_and_detects_checkpoint_tamper PASSED [100%]
+
+  ============================== 11 passed in 0.05s ==============================
+  ```
+- **Open issues / notes:**
+  - None.
