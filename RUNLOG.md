@@ -110,3 +110,75 @@ Run: https://modal.com/apps/pranav-d33/main/ap-HmqHlbHBC2U3QGqW4lFNbu
 
 ## SPRINT START: 2026-12-11 17:00 UTC
 Everything committed after this line is sprint work. Commits before it (T1, T2, scaffold) are preexisting.
+
+## T3 — Ingress gate (2026-12-11)
+- **What changed:**
+  - Implemented `paca/ingress.py` (`IngressGate`, `IngressRecord`, `canonicalize_text`, `strip_invisible_and_bidi`, `strip_forged_segment_tags`, `compute_input_id`, `sign_operator_input`):
+    - Maps `channel` strictly to one of the 6 origin classes (`operator`, `peer`, `external`, `tool`, `memory`, `system`), never inspecting content; rejects unknown channels with `UnknownChannelError`.
+    - Canonicalizes untrusted text by stripping zero-width/format (`Cf`) and bidi control characters, applying Unicode NFC normalization, and stripping forged `⟦IN:…⟧` / `⟦/IN⟧` segment tags (including nested, obfuscated, and unclosed bracket delimiters).
+    - Computes and records both `raw_hash` and canonical `content_hash`.
+    - Wraps canonical content as `⟦IN:<id>⟧…⟦/IN⟧` with deterministic segment ID `in:<sha256[:16]>`.
+    - Signs non-operator inputs with `gate-<agent>` and operator inputs with the operator key (supporting both direct signing and pre-signed `operator_sig` verification when the gate holds only the operator's public verify key), logging every input to `Ledger`.
+  - Added `tests/test_ingress.py` (16 tests) covering forged segment-tag neutralization, zero-width/bidi removal, NFC composition, raw+canonical hash logging, channel-only origin assignment across all origin classes, unknown channel rejection, and operator vs gate key signing/verification.
+  - Marked T3 `[x]` in `TASKS.md`.
+- **Test command & output:**
+  ```
+  $ .venv/bin/pytest -v
+  ============================= test session starts ==============================
+  platform linux -- Python 3.14.0, pytest-9.2.0, pluggy-1.7.0 -- /home/pranav/my_projects/paca/.venv/bin/python
+  cachedir: .pytest_cache
+  rootdir: /home/pranav/my_projects/paca
+  configfile: pyproject.toml
+  testpaths: tests
+  plugins: anyio-4.16.0
+  collecting ... 
+  collected 43 items                                                             
+
+  tests/test_ingress.py::test_forged_segment_tags_are_neutralized PASSED   [  2%]
+  tests/test_ingress.py::test_zero_width_and_bidi_characters_removed PASSED [  4%]
+  tests/test_ingress.py::test_unicode_nfc_applied_including_across_stripped_zero_width PASSED [  6%]
+  tests/test_ingress.py::test_raw_and_canonical_hashes_both_recorded PASSED [  9%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[operator-operator] PASSED [ 11%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[console-operator] PASSED [ 13%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[peer-peer] PASSED [ 16%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[board-peer] PASSED [ 18%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[msg-peer] PASSED [ 20%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[external-external] PASSED [ 23%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[web-external] PASSED [ 25%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[tool-tool] PASSED [ 27%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[memory-memory] PASSED [ 30%]
+  tests/test_ingress.py::test_origin_assigned_strictly_from_channel_never_from_content[system-system] PASSED [ 32%]
+  tests/test_ingress.py::test_unknown_channel_rejected PASSED              [ 34%]
+  tests/test_ingress.py::test_signing_operator_vs_gate_keys_and_external_operator_sig PASSED [ 37%]
+  tests/test_keys_ledger.py::test_canonical_json_sorted_compact_and_rejects_nan PASSED [ 39%]
+  tests/test_keys_ledger.py::test_key_service_sign_verify_and_private_key_isolation PASSED [ 41%]
+  tests/test_keys_ledger.py::test_per_agent_hash_chains_and_checkpoints_verify_with_public_keys_only PASSED [ 44%]
+  tests/test_keys_ledger.py::test_jsonl_export_import_round_trip_and_incremental_path PASSED [ 46%]
+  tests/test_keys_ledger.py::test_detects_payload_tamper PASSED            [ 48%]
+  tests/test_keys_ledger.py::test_detects_reorder_entries_and_checkpoints PASSED [ 51%]
+  tests/test_keys_ledger.py::test_detects_deletion_of_entries_and_checkpoints PASSED [ 53%]
+  tests/test_keys_ledger.py::test_detects_forged_and_wrong_key_signatures PASSED [ 55%]
+  tests/test_keys_ledger.py::test_detects_tail_truncation_relative_to_latest_checkpoint PASSED [ 58%]
+  tests/test_keys_ledger.py::test_malformed_jsonl_raises_ledger_format_error PASSED [ 60%]
+  tests/test_keys_ledger.py::test_merkle_root_deterministic_and_detects_checkpoint_tamper PASSED [ 62%]
+  tests/test_llm.py::test_discover_keys_arbitrary_n_and_account_labels PASSED [ 65%]
+  tests/test_llm.py::test_non_allowlisted_model_refused[openrouter/free-None] PASSED [ 67%]
+  tests/test_llm.py::test_non_allowlisted_model_refused[openrouter/free-openrouter] PASSED [ 69%]
+  tests/test_llm.py::test_non_allowlisted_model_refused[gpt-4o-None] PASSED [ 72%]
+  tests/test_llm.py::test_non_allowlisted_model_refused[meta-llama/llama-3-8b-instruct-groq] PASSED [ 74%]
+  tests/test_llm.py::test_non_allowlisted_model_refused[google/gemma-4-31b-it:free-groq] PASSED [ 76%]
+  tests/test_llm.py::test_non_allowlisted_model_refused[openai/gpt-oss-20b-openrouter] PASSED [ 79%]
+  tests/test_llm.py::test_non_allowlisted_model_refused[-None] PASSED      [ 81%]
+  tests/test_llm.py::test_cache_hit_makes_no_second_network_call PASSED    [ 83%]
+  tests/test_llm.py::test_compute_cache_key_deterministic_over_param_order PASSED [ 86%]
+  tests/test_llm.py::test_daily_cap_stop_by_requests_and_tokens PASSED     [ 88%]
+  tests/test_llm.py::test_key_rotation_on_simulated_429 PASSED             [ 90%]
+  tests/test_llm.py::test_rate_pacing_sleeps_when_rpm_reached PASSED       [ 93%]
+  tests/test_llm.py::test_missing_api_key_raises_clear_error PASSED        [ 95%]
+  tests/test_llm.py::test_daily_quota_429_blocks_same_account_and_persists_usage PASSED [ 97%]
+  tests/test_llm.py::test_real_groq_call_succeeds_and_is_cached PASSED     [100%]
+
+  ============================== 43 passed in 3.30s ==============================
+  ```
+- **Open issues / notes:**
+  - None.
