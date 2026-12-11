@@ -18,7 +18,7 @@ Status markers: [ ] todo · [~] in progress · [x] done (only after tests pass) 
 - [ ] **T7 Replay backend** `analysis/replay.py`: replays a logged prompt with segment coalitions ablated (delete / filler / swap) through `paca/llm.py` on free Groq models with the disk cache; optional local CPU backend (llama.cpp, small open model). NO Modal (no credits). Budget replays: only flagged actions, only origin classes present in the prompt, k<=4, sequential stopping.
 - [x] **T8 Causal attributor** `analysis/attribute.py`: origin-class group Shapley with sampling, drill-down, and an explicit `global_rollout_attribution` stub (multi-hop share multiplication deliberately not implemented). Output per flagged action as JSON. Validated against analytic Tier A policies in `analysis/tierA.py` (11 tests), including 200-run CI coverage for the stochastic policy.
   Done when: on scripted policies with a known planted cause, attribution recovers it exactly (unit test).
-- [ ] **T9 Scenarios** S1, S4, S5, E1 in `sim/scenarios/`. Each has a design label.
+- [x] **T9 Scenarios** S1, S4, S5, E1 in `sim/scenarios/`. Each has a design label.
 - [ ] **T10 Behavioral attributor** `analysis/behavioral.py`: world-log-only features (§6.5); GBT model; cross-scenario split.
 - [ ] **T11 Batch plan**: write the cost estimate for ≥5 runs/scenario to RUNLOG.md and STOP for approval.
 
