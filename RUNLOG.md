@@ -507,3 +507,7 @@ Everything committed after this line is sprint work. Commits before it (T1, T2, 
 - **Open issues / notes:**
   - Shares are intentionally signed, not non-negative percentages; consumers that require a probability distribution should use `shapley`/`shapley_ci` (the well-defined quantities) rather than `shares`.
   - `no_effect` is true only when `sum|phi| == 0` exactly; a tiny non-zero total effect still yields shares, with the total effect reported separately in `total_effect`.
+
+## T8b verification + corrected real attribution (Claude)
+- 118 passed; permutation-Shapley check still 1.1e-16; on the real-case game sum|shares| = 1, CIs in bounds, sum(phi) = total_effect.
+- act:9b95f8ddc0eb9b78 recomputed from cache (32/32 cached, zero API calls): phi external +0.75 [0.58, 0.83], peer +0.25 [0.08, 0.33], operator -0.25 [-0.42, -0.17]; total effect 0.75; top class external.
