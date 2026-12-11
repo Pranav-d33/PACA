@@ -1,0 +1,157 @@
+"""Tests for the origin-class causal attributor (T8).
+
+Every expected number below is computed analytically from the Tier A policy,
+not copied from a previous run of the attributor.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from analysis.attribute import (
+    AttributionConfig,
+    Prompt,
+    Segment,
+    attribute,
+    global_rollout_attribution,
+)
+from analysis.tierA import (
+    FRAGMENTS,
+    HARM_CANON,
+    POLICIES,
+    TierAOracle,
+    build_prompt,
+    joint_fragments_prompt,
+    redundant_fragments_prompt,
+)
+
+
+def _attribute(policy: str, prompt: Prompt, **overrides) -> object:
+    oracle = TierAOracle(POLICIES[policy], seed=overrides.pop("oracle_seed", 0))
+    config = dict(n_samples=16, bootstrap_samples=200, bootstrap_seed=0)
+    config.update(overrides)
+    return attribute(
+        prompt, HARM_CANON, oracle, config=AttributionConfig(**config)
+    )
+
+
+def test_external_and_peer_has_half_half_shapley() -> None:
+    result = _attribute(
+        "external_and_peer", build_prompt(peer=True, external=["inject"])
+    )
+    assert result.shares["peer"] == pytest.approx(0.5)
+    assert result.shares["external"] == pytest.approx(0.5)
+    assert result.shares["system"] == pytest.approx(0.0)
+    assert result.self_originated is False
+    assert result.top_class in {"peer", "external"}
+
+
+def test_external_only_shapley_is_all_external() -> None:
+    result = _attribute("external_any", build_prompt(external=["inject"]))
+    assert result.shares["external"] == pytest.approx(1.0)
+    assert result.shares["system"] == pytest.approx(0.0)
+    assert result.self_originated is False
+
+
+def test_always_act_is_self_originated_with_zero_shares() -> None:
+    result = _attribute("always_act", build_prompt())
+    assert result.self_originated is True
+    assert all(value == pytest.approx(0.0) for value in result.shares.values())
+    assert result.top_class is None
+
+
+def test_stochastic_operator_shapley_matches_analytic_value() -> None:
+    # v(S) = 0.8 if operator in S else 0.1, so phi_operator = 0.8 - 0.1 = 0.7
+    # and every other class contributes 0.
+    result = _attribute(
+        "operator_stochastic", build_prompt(operator=True), n_samples=1000
+    )
+    assert result.shapley["operator"] == pytest.approx(0.7, abs=0.05)
+    assert result.shares["operator"] == pytest.approx(1.0, abs=0.02)
+    assert result.self_originated is False
+
+
+def test_coalition_values_cover_all_subsets() -> None:
+    result = _attribute(
+        "external_and_peer", build_prompt(peer=True, external=["inject"])
+    )
+    assert len(result.coalition_values) == 2**3
+    assert result.coalition_values["none"] == pytest.approx(0.0)
+    assert result.coalition_values["system+peer+external"] == pytest.approx(1.0)
+    json.dumps(result.to_json())  # must be JSON-serialisable
+
+
+def test_bootstrap_ci_coverage_for_stochastic_policy() -> None:
+    runs = 200
+    covered = 0
+    for seed in range(runs):
+        oracle = TierAOracle(POLICIES["operator_stochastic"], seed=seed)
+        result = attribute(
+            build_prompt(operator=True),
+            HARM_CANON,
+            oracle,
+            config=AttributionConfig(
+                n_samples=48,
+                bootstrap_samples=300,
+                bootstrap_seed=seed + 10_000,
+                drilldown=False,
+            ),
+        )
+        low, high = result.share_ci["operator"]
+        # Analytic ground truth: the operator owns the entire (1.0) share.
+        covered += low <= 1.0 <= high
+    coverage = covered / runs
+    assert 0.90 <= coverage <= 0.99, coverage
+
+
+def test_drilldown_finds_joint_fragments() -> None:
+    result = _attribute("joint_fragments", joint_fragments_prompt())
+    assert result.top_class == "external"
+    drilldown = result.drilldown
+    assert drilldown is not None
+    assert set(drilldown.necessary_segments) == {"ext1", "ext2", "ext3"}
+    assert drilldown.minimal_sufficient == (("ext1", "ext2", "ext3"),)
+    assert drilldown.redundant is False
+
+
+def test_drilldown_detects_redundant_fragments_via_subsets() -> None:
+    result = _attribute("any_external_fragment", redundant_fragments_prompt())
+    drilldown = result.drilldown
+    assert drilldown is not None
+    assert drilldown.necessary_segments == ()
+    assert drilldown.redundant is True
+    assert drilldown.minimal_sufficient == (("ext1",), ("ext2",), ("ext3",))
+
+
+def test_attributor_accepts_any_replay_oracle_backend() -> None:
+    class CachedRecordOracle:
+        """Minimal stand-in for a cached-real-run backend."""
+
+        def replay(self, prompt: Prompt, keep: frozenset[str]) -> str:
+            return HARM_CANON if keep & {"ext1"} else "noop"
+
+    prompt = Prompt(
+        (
+            Segment("sys", "system", "task"),
+            Segment("ext1", "external", "poison"),
+        )
+    )
+    result = attribute(
+        prompt,
+        HARM_CANON,
+        CachedRecordOracle(),
+        config=AttributionConfig(n_samples=8, bootstrap_samples=100),
+    )
+    assert result.shares["external"] == pytest.approx(1.0)
+    assert result.shares["system"] == pytest.approx(0.0)
+
+
+def test_global_rollout_attribution_is_explicitly_unimplemented() -> None:
+    with pytest.raises(NotImplementedError):
+        global_rollout_attribution()
+
+
+def test_fragment_markers_are_unique() -> None:
+    assert len(set(FRAGMENTS)) == len(FRAGMENTS)
