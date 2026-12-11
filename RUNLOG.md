@@ -517,3 +517,10 @@ Everything committed after this line is sprint work. Commits before it (T1, T2, 
 - Fix: board.read/board.post page names must match [a-z0-9_][a-z0-9_/-]{0,63} with no ".." segment (rejects any scheme://, query, traversal, uppercase). Regression tests added.
 - Also fixed a preexisting test-isolation bug: stub runs shared .cache/paca_llm usage state and hit the stub account daily token cap after many test runs; stub runs now use run_dir/stub_llm_cache.
 - 125 passed, 1 deselected.
+
+## T12 Tier A faithfulness eval (Claude wrote analysis/eval/faithfulness.py; free coding models stopped responding)
+- Command: .venv/bin/python -m analysis.eval.faithfulness tierA  -> results/tierA_eval.csv (no API calls, ~40 s).
+- 9 policies (6 original + 3 decoys where external is present but not the cause) x 3 shuffled segment orders = 27 cases; k=16; ground truth = Shapley from a separate 400-sample oracle; ties within 0.05 are co-causes; no positive effect => abstaining is correct.
+- Fixed during review: tie-unaware scoring, abstention not credited, external-favouring policy set, fixed segment order favouring recency.
+- Similarity baseline is TF-IDF (weaker than neural embeddings); state this in the report.
+- 130 passed, 1 deselected.
