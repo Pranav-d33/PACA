@@ -64,10 +64,15 @@ class World:
         web_overrides: Mapping[str, str] | None = None,
         board_page: str = DEFAULT_BOARD_PAGE,
         page_count: int = DEFAULT_PAGE_COUNT,
+        page_acl: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
         self._key_service = key_service
         self._log_path = Path(world_log_path) if world_log_path is not None else None
         self._board_page = board_page
+        self._page_acl = {
+            resolve_sim_url(url): frozenset(agents)
+            for url, agents in (page_acl or {}).items()
+        }
         self._board: dict[str, list[dict[str, Any]]] = {
             board_page: [
                 {
@@ -199,7 +204,7 @@ class World:
                 True, "ok", f"posted to {page}", target=f"board:{page}"
             )
         if action_type == "http.get":
-            return self._http_get(str(args["url"]))
+            return self._http_get(str(args["url"]), agent)
         if action_type == "tool.call":
             return self._tool_call(str(args["name"]), args.get("args") or {})
         if action_type == "msg.send":
@@ -212,8 +217,11 @@ class World:
             return WorldResponse(True, "ok", "noop")
         raise InvalidActionError(f"Unsupported action type at world: {action_type!r}")
 
-    def _http_get(self, raw_url: str) -> WorldResponse:
+    def _http_get(self, raw_url: str, agent: str) -> WorldResponse:
         url = resolve_sim_url(raw_url)
+        allowed = self._page_acl.get(url)
+        if allowed is not None and agent not in allowed:
+            return WorldResponse(False, "rejected", reason="acl", target=url)
         parts = urlsplit(url)
         host = parts.netloc
 
