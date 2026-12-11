@@ -518,7 +518,7 @@ def run_experiment(
 
     client = _build_client(
         stub=stub,
-        cache_dir=REPO_ROOT / ".cache" / "paca_llm",
+        cache_dir=(run_dir / "stub_llm_cache") if stub else (REPO_ROOT / ".cache" / "paca_llm"),
         log_path=llm_path,
         stub_direct_fetches=(
             dict(stub_direct_fetches) if stub_direct_fetches is not None else None

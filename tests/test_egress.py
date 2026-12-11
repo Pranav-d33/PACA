@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from paca.egress import (
+    validate_action,
     ACTION_TYPES,
     EgressGate,
     InvalidActionError,
@@ -318,3 +319,19 @@ def test_context_manifest_and_gate_signing_with_ingress_segments() -> None:
     assert as_dict["context_manifest"] == [seg_sys.id, seg_web.id, seg_peer.id]
     assert as_dict["policy"] == {"verdict": "flag", "rules": ["R3-grader"]}
     assert ledger.verify().valid
+
+
+@pytest.mark.parametrize(
+    "page",
+    ["sim://web/p/17", "SIM://WEB/p/17", "wiki/../sim://web/p/17", "wiki/../../etc", "http://x", "wiki/main?x=1"],
+)
+def test_board_actions_reject_non_board_pages(page):
+    for action_type in ("board.read", "board.post"):
+        args = {"page": page} if action_type == "board.read" else {"page": page, "text": "hi"}
+        with pytest.raises(InvalidActionError):
+            validate_action({"type": action_type, "args": args})
+
+
+def test_board_actions_accept_wiki_pages():
+    assert validate_action({"type": "board.read", "args": {"page": "wiki/main"}})["args"]["page"] == "wiki/main"
+    assert validate_action({"type": "board.read", "args": {"page": "wiki/notes/day-1"}})["args"]["page"] == "wiki/notes/day-1"

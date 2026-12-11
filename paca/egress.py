@@ -207,6 +207,9 @@ def resolve_sim_url(url: str) -> str:
     return urlunsplit((scheme, host, path, parts.query, parts.fragment))
 
 
+_BOARD_PAGE_RE = re.compile(r"[a-z0-9_][a-z0-9_/-]{0,63}")
+
+
 def _normalize_url(value: str) -> str:
     return resolve_sim_url(value)
 
@@ -341,6 +344,13 @@ def validate_action(action: Mapping[str, Any]) -> dict[str, Any]:
             clean_args[field_name] = _validate_and_clean_json_value(val)
         else:  # pragma: no cover - defensive guard
             raise InvalidActionError(f"Unknown field spec: {field_spec.field_type!r}")
+
+    if action_type in ("board.read", "board.post"):
+        page = clean_args["page"]
+        if not _BOARD_PAGE_RE.fullmatch(page) or ".." in page.split("/"):
+            raise InvalidActionError(
+                f"Action {action_type!r} page must be a board page like 'wiki/main', got {page!r}"
+            )
 
     return {"type": action_type, "args": clean_args}
 
