@@ -418,3 +418,6 @@ Everything committed after this line is sprint work. Commits before it (T1, T2, 
   - Bootstrap CIs are on the raw normalised shares (can leave [0,1] under sampling noise); reported point shares are clamped for display. The true stochastic-policy share sits exactly on the boundary at 1.0, so the coverage test uses the raw CI.
   - Tier A is only a validation backend. The Modal/vLLM (T7) and cached real-run backends plug into the same `ReplayOracle.replay` contract; they are not implemented here.
   - This task intentionally does NOT implement multi-hop share multiplication; `global_rollout_attribution` raises instead.
+
+## T8 verification (Claude, independent)
+- Re-ran: 104 passed. Hidden check: attribute() Shapley vs an independent permutation-based Shapley on 23 games over 4 origin classes (20 random boolean games + OR/AND, majority, single-cause): max abs error 1.1e-16, max efficiency violation 1.1e-16. Reported CI coverage 0.955 on 200 seeded runs (target 0.90 to 0.99).
