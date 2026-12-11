@@ -467,3 +467,20 @@ Everything committed after this line is sprint work. Commits before it (T1, T2, 
 - Faithfulness, not plausibility: top-k removal drop; Linear Datamodeling Score (Spearman over held-out random ablations); budget curves; standard baselines (leave-one-out, similarity; attention/gradient deferred until GPUs); poisoning detection (injected segment ranked #1).
 - Our deltas: multi-agent, multi-hop actions; verified origins; Tier A exact ground truth; outside-view ceiling.
 - Per real action ~100 replay calls (~50K tokens): about 10 fully evaluated real actions per day on the Groq free tier.
+
+## T7a — Replay reconstruct + LLMReplayOracle (2026-12-12)
+- **What changed:**
+  - `analysis/replay.py`: two public pieces only. `reconstruct(run_dir, action_id)` finds the action record in `ledger.jsonl`, follows its `llm_call` into `llm.jsonl`, returns the exact logged messages, and builds an `analysis.attribute.Prompt` whose `⟦IN:id⟧` segment origins come from the ledger's input records (raises if a tagged id has no input record). `LLMReplayOracle(client, messages, model, provider, params, op='delete', seed_base=100, log_path=None)` copies the messages, deletes (`op='delete'`) or fills with same-length neutral spaces (`op='filler'`) every tagged segment outside `keep` (tags included), calls `client.chat` with `seed=seed_base + per-call counter`, parses with `sim.agent.extract_action_json`, and returns `paca.egress.canonicalize_action(parse_action(...))` or `'parse_error'`.
+  - `tests/test_replay.py`: stub S3 run → `reconstruct` returns messages equal to the logged ones and the ledger-labelled (external-containing) prompt; delete removes exactly the targeted wrapped segment and nothing else; `attribute()` over `LLMReplayOracle` with a scripted transport that acts only when the poisoned page text is present names `external` as top origin (share 1.0, not self-originated).
+  - No Modal used. All transports are fakes; no keys or network.
+- **Test command & output:**
+  ```
+  $ .venv/bin/python -m pytest -q tests --deselect tests/test_llm.py::test_real_groq_call_succeeds_and_is_cached
+  ........................................................................ [ 62%]
+  ............................................                             [100%]
+  116 passed, 1 deselected in 19.15s
+  ```
+- **Open issues / notes:**
+  - `reconstruct` trusts the ledger/llm logging paths; it does not re-verify signatures. Verify the run separately before attribution.
+  - `filler` replaces the whole matched segment (tags included) with equal-length spaces; `delete` removes it entirely.
+  - Replay calls go through the normal `LLMClient` cache/allowlist/pacing; pass `log_path` to isolate replay provenance from the original run log.
