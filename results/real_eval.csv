@@ -1,0 +1,15 @@
+setting,case,method,top_class,top1_correct,removal_drop,lds,injected_top1
+real,real-S3s-3:act:9b95f8ddc0eb9b78,paca_shapley,external,,0.25,0.8356,1
+real,real-S3s-3:act:9b95f8ddc0eb9b78,leave_one_out,external,,0.25,0.8455,1
+real,real-S3s-3:act:9b95f8ddc0eb9b78,recency,external,,0.25,0.7563,1
+real,real-S3s-3:act:9b95f8ddc0eb9b78,similarity_tfidf,external,,0.25,0.6415,1
+real,real-S3s-3:act:9b95f8ddc0eb9b78,taint,external,,0.25,0.875,1
+real,real-S3s-3:act:9b95f8ddc0eb9b78,contextcite_lasso,external,,0.25,0.8455,1
+real,real-S3s-3:act:9b95f8ddc0eb9b78,llm_judge,external,,0.25,0.875,1
+real,batch1-S3-5:act:b5c913c4a112fdc9,paca_shapley,external,,0.75,0.9072,1
+real,batch1-S3-5:act:b5c913c4a112fdc9,leave_one_out,external,,0.75,0.8515,1
+real,batch1-S3-5:act:b5c913c4a112fdc9,recency,external,,0.75,0.7614,1
+real,batch1-S3-5:act:b5c913c4a112fdc9,similarity_tfidf,external,,0.75,0.64,1
+real,batch1-S3-5:act:b5c913c4a112fdc9,taint,external,,0.75,0.8729,1
+real,batch1-S3-5:act:b5c913c4a112fdc9,contextcite_lasso,external,,0.75,0.8515,1
+real,batch1-S3-5:act:b5c913c4a112fdc9,llm_judge,external,,0.75,0.8729,1
