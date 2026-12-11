@@ -36,9 +36,10 @@ estimated cost. Raw LLM request/response logs go to `runs/<run_id>/llm.jsonl`, l
   - track daily requests and tokens per key and model, and stop cleanly with a clear message when a cap is reached;
   - log every call to the run's `llm.jsonl`.
 - Use Groq for bulk swarm steps; OpenRouter only for the small cross-model-family slice (≤40 calls/day/account).
-  Counterfactual replays run on Modal + vLLM with an open-weight model (not on free APIs).
+  **Modal is FORBIDDEN (no credits).** Do not import modal, write modal_jobs, or run any Modal command.
+  Counterfactual replays run through `paca/llm.py` on free Groq models (cache everything) or a local CPU model.
 - Keep prompts short (target ≤1.5K tokens). Develop with N ≤ 5 agents and ≤ 15 steps.
-- Before any run expected to exceed 300 API calls or 30 GPU-minutes, STOP and write the estimate in `RUNLOG.md` for human approval.
+- Before any run expected to exceed 300 API calls or 30 GPU-minutes, STOP and write the estimate in `RUNLOG.md` for human approval. Any paid service (Modal, paid API) requires explicit human approval.
 
 ## Security / safety rules
 - Keys are never hardcoded, printed, logged or committed. Only `.env.example` holds key names.
