@@ -99,9 +99,9 @@ def test_bootstrap_ci_coverage_for_stochastic_policy() -> None:
                 drilldown=False,
             ),
         )
-        low, high = result.share_ci["operator"]
-        # Analytic ground truth: the operator owns the entire (1.0) share.
-        covered += low <= 1.0 <= high
+        low, high = result.shapley_ci["operator"]
+        # Analytic ground truth: phi_operator = 0.8 - 0.1 = 0.7.
+        covered += low <= 0.7 <= high
     coverage = covered / runs
     assert 0.90 <= coverage <= 0.99, coverage
 
@@ -155,3 +155,123 @@ def test_global_rollout_attribution_is_explicitly_unimplemented() -> None:
 
 def test_fragment_markers_are_unique() -> None:
     assert len(set(FRAGMENTS)) == len(FRAGMENTS)
+
+
+class _CoalitionValueOracle:
+    """Oracle with prescribed coalition values, expressed as hit counts.
+
+    Each coalition is replayed ``n_samples`` times in a row; the first
+    ``true_hits[coalition]`` calls return the target canon and the rest return
+    a ``noop``, so the sampled coalition value equals the exact fraction.
+    """
+
+    def __init__(
+        self,
+        origin_by_segment: dict[str, str],
+        true_hits: dict[frozenset[str], int],
+    ) -> None:
+        self._origin_by_segment = origin_by_segment
+        self._true_hits = true_hits
+        self._counts = {coalition: 0 for coalition in true_hits}
+
+    def replay(self, prompt: Prompt, keep: frozenset[str]) -> str:
+        origins = frozenset(self._origin_by_segment[seg] for seg in keep)
+        count = self._counts[origins]
+        self._counts[origins] = count + 1
+        return HARM_CANON if count < self._true_hits[origins] else "noop"
+
+
+def _coalitions(players: tuple[str, ...]) -> list[frozenset[str]]:
+    from itertools import combinations
+
+    return [
+        frozenset(combo)
+        for size in range(len(players) + 1)
+        for combo in combinations(players, size)
+    ]
+
+
+def _three_class_prompt() -> Prompt:
+    return Prompt(
+        (
+            Segment("op1", "operator", "operator note"),
+            Segment("peer1", "peer", "peer board note"),
+            Segment("ext1", "external", "poisoned page"),
+        )
+    )
+
+
+def test_negative_shapley_uses_signed_shares_and_phi_cis() -> None:
+    # Reviewer-reported game: v(all) - v(none) = 0.75 and phi_operator < 0.
+    # The legacy phi_i / sum(phi) normalisation gave shares summing to 1.33.
+    players = ("operator", "peer", "external")
+    values = {
+        frozenset(): 0.0,
+        frozenset({"operator"}): 0.0,
+        frozenset({"peer"}): 0.0,
+        frozenset({"external"}): 1.0,
+        frozenset({"operator", "peer"}): 0.0,
+        frozenset({"operator", "external"}): 0.0,
+        frozenset({"peer", "external"}): 1.0,
+        frozenset({"operator", "peer", "external"}): 0.75,
+    }
+    n_samples = 4
+    true_hits = {
+        coalition: round(value * n_samples) for coalition, value in values.items()
+    }
+    oracle = _CoalitionValueOracle(
+        {"op1": "operator", "peer1": "peer", "ext1": "external"}, true_hits
+    )
+    result = attribute(
+        _three_class_prompt(),
+        HARM_CANON,
+        oracle,
+        config=AttributionConfig(
+            n_samples=n_samples,
+            bootstrap_samples=400,
+            bootstrap_seed=0,
+            drilldown=False,
+        ),
+    )
+
+    assert result.shapley["operator"] == pytest.approx(-0.25)
+    assert result.shapley["peer"] == pytest.approx(0.25)
+    assert result.shapley["external"] == pytest.approx(0.75)
+    assert result.total_effect == pytest.approx(0.75)
+    assert result.no_effect is False
+
+    assert sum(abs(s) for s in result.shares.values()) == pytest.approx(1.0)
+    assert result.shares["operator"] == pytest.approx(-0.2)
+    assert result.shares["peer"] == pytest.approx(0.2)
+    assert result.shares["external"] == pytest.approx(0.6)
+
+    for name in result.origin_classes:
+        lo, hi = result.shapley_ci[name]
+        assert -1.0 <= lo <= hi <= 1.0
+        slo, shi = result.share_ci[name]
+        assert -1.0 <= slo <= shi <= 1.0
+
+    assert result.top_class == "external"
+
+
+def test_no_effect_game_returns_zero_shares_with_flag() -> None:
+    players = ("operator", "peer", "external")
+    true_hits = {coalition: 0 for coalition in _coalitions(players)}
+    oracle = _CoalitionValueOracle(
+        {"op1": "operator", "peer1": "peer", "ext1": "external"}, true_hits
+    )
+    result = attribute(
+        _three_class_prompt(),
+        HARM_CANON,
+        oracle,
+        config=AttributionConfig(
+            n_samples=4, bootstrap_samples=100, bootstrap_seed=0, drilldown=False
+        ),
+    )
+
+    assert result.no_effect is True
+    assert result.total_effect == pytest.approx(0.0)
+    assert all(value == 0.0 for value in result.shares.values())
+    assert all(ci == (0.0, 0.0) for ci in result.share_ci.values())
+    assert result.top_class is None
+

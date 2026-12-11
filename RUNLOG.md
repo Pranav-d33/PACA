@@ -490,3 +490,20 @@ Everything committed after this line is sprint work. Commits before it (T1, T2, 
 - Replay: groq qwen/qwen3.8-27b, op=delete, k=4, 8 coalitions, 32 calls, 9.8 s. v: none 0, op 0, peer 0, ext 1.0, op+peer 0, op+ext 0, peer+ext 1.0, all 0.75.
 - Shapley: external +0.75, peer +0.25, operator -0.25; top class external (matches planted cause). Not a claim yet: one action, k=4.
 - BUG (T8): shares sum to 1.33 and share CIs leave [0,1] when a Shapley value is negative. Raw Shapley is correct (verified earlier). Fix sent as T8b.
+
+## T8b — Negative-Shapley share normalisation fix (2026-12-12)
+- **What changed:**
+  - `analysis/attribute.py`: raw Shapley values (`shapley`) are now the primary output and get their own percentile-bootstrap CIs (`shapley_ci`). Added `total_effect = v(all) - v(empty)` and an assertion that `sum(phi) == total_effect` within `1e-9` (Shapley efficiency).
+  - Shares are now **signed**: `share_i = phi_i / sum_j |phi_j|`, so `sum_i |share_i| == 1` and every share lies in `[-1, 1]`. When `sum_j |phi_j| == 0`, all shares are 0 and the result carries `no_effect: true`. Share CIs bootstrap the same signed formula and therefore stay within `[-1, 1]`.
+  - `top_class` remains `argmax phi` (only set when that maximum is positive). `to_json()` now emits `shapley_ci`, `total_effect`, and `no_effect`.
+  - `tests/test_attribute.py`: regression tests using the reviewer's exact coalition values ({none:0, operator:0, peer:0, external:1, operator+peer:0, operator+external:0, peer+external:1, all:0.75}); expected phi operator −0.25 / peer 0.25 / external 0.75, signed shares −0.2 / 0.2 / 0.6, `sum|shares|==1`, all CIs within `[-1,1]`, `top_class == external`; plus a no-effect game (all coalitions 0) returning zero shares, `no_effect: true`, `total_effect: 0`, and `top_class: null`. The stochastic-policy CI coverage test now checks the well-defined `shapley_ci` against the analytic phi (0.7) instead of the boundary share (1.0).
+- **Test command & output:**
+  ```
+  $ .venv/bin/python -m pytest -q tests --deselect tests/test_llm.py::test_real_groq_call_succeeds_and_is_cached
+  ........................................................................ [ 61%]
+  ..............................................                           [100%]
+  118 passed, 1 deselected in 19.53s
+  ```
+- **Open issues / notes:**
+  - Shares are intentionally signed, not non-negative percentages; consumers that require a probability distribution should use `shapley`/`shapley_ci` (the well-defined quantities) rather than `shares`.
+  - `no_effect` is true only when `sum|phi| == 0` exactly; a tiny non-zero total effect still yields shares, with the total effect reported separately in `total_effect`.

@@ -13,9 +13,16 @@ with every other segment ablated.  Three backends are intended:
 Given the oracle, ``attribute`` estimates the coalition value
 ``v(S) = Pr[canon == target | only segments from origin classes in S]`` with
 ``k`` samples per coalition, computes the exact group Shapley values over
-origin classes, bootstraps CIs on the Shapley shares, flags self-originated
-actions, and drills down inside the top class (leave-one-out, then minimal
-sufficient subsets when redundancy hides the culprits).
+origin classes, bootstraps CIs on the raw Shapley values (``phi``) and on the
+signed shares ``phi_i / sum_j |phi_j|``, flags self-originated actions, and
+drills down inside the top class (leave-one-out, then minimal sufficient
+subsets when redundancy hides the culprits).
+
+Raw Shapley values are the primary output.  Shares are a *signed* normalisation
+(so ``sum_i |share_i| == 1``); the legacy ``phi_i / sum_j phi_j`` normalisation
+is undefined when a Shapley value is negative or when the total effect is near
+zero, which produced shares summing above 1 and Monte-Carlo intervals outside
+``[0, 1]``.
 """
 
 from __future__ import annotations
@@ -127,11 +134,17 @@ def _shapley(
     return phi
 
 
-def _share(phi: Mapping[str, float]) -> dict[str, float]:
-    total = sum(phi.values())
-    if total <= 0.0:
+def _signed_shares(phi: Mapping[str, float]) -> dict[str, float]:
+    """Signed normalisation: ``share_i = phi_i / sum_j |phi_j|``.
+
+    Then ``sum_i |share_i| == 1`` whenever any ``phi`` is non-zero, and every
+    share stays in ``[-1, 1]``.  When ``sum_j |phi_j| == 0`` every share is 0
+    (the caller also sets ``no_effect``).
+    """
+    denom = sum(abs(value) for value in phi.values())
+    if denom == 0.0:
         return {p: 0.0 for p in phi}
-    return {p: value / total for p, value in phi.items()}
+    return {p: value / denom for p, value in phi.items()}
 
 
 def _mean(outcomes: Sequence[bool]) -> float:
@@ -200,8 +213,11 @@ class AttributionResult:
     origin_classes: tuple[str, ...]
     coalition_values: Mapping[str, float]
     shapley: Mapping[str, float]
+    shapley_ci: Mapping[str, tuple[float, float]]
     shares: Mapping[str, float]
     share_ci: Mapping[str, tuple[float, float]]
+    total_effect: float
+    no_effect: bool
     self_originated: bool
     top_class: str | None
     drilldown: DrillDownResult | None
@@ -213,10 +229,15 @@ class AttributionResult:
             "origin_classes": list(self.origin_classes),
             "coalition_values": dict(self.coalition_values),
             "shapley": dict(self.shapley),
+            "shapley_ci": {
+                p: [lo, hi] for p, (lo, hi) in self.shapley_ci.items()
+            },
             "shares": dict(self.shares),
             "share_ci": {
                 p: [lo, hi] for p, (lo, hi) in self.share_ci.items()
             },
+            "total_effect": self.total_effect,
+            "no_effect": self.no_effect,
             "self_originated": self.self_originated,
             "top_class": self.top_class,
             "drilldown": self.drilldown.to_json() if self.drilldown else None,
@@ -229,32 +250,46 @@ def _coalition_key(coalition: frozenset[str]) -> str:
     return "+".join(ordered) if ordered else "none"
 
 
-def _bootstrap_share_ci(
+def _bootstrap_ci(
     hits: Mapping[frozenset[str], Sequence[bool]],
     players: Sequence[str],
     config: AttributionConfig,
-) -> dict[str, tuple[float, float]]:
-    """Percentile bootstrap CI on each origin class's normalised Shapley share."""
+) -> tuple[
+    dict[str, tuple[float, float]], dict[str, tuple[float, float]]
+]:
+    """Percentile bootstrap CIs on raw Shapley values and on signed shares.
+
+    Both quantities are well-defined on every resample: ``phi`` is a real
+    number and ``share_i = phi_i / sum_j |phi_j|`` lies in ``[-1, 1]`` (0 when
+    the denominator is 0).  Returns ``(shapley_ci, share_ci)``.
+    """
     rng = random.Random(config.bootstrap_seed)
     n = config.n_samples
-    samples: dict[str, list[float]] = {p: [] for p in players}
+    phi_samples: dict[str, list[float]] = {p: [] for p in players}
+    share_samples: dict[str, list[float]] = {p: [] for p in players}
     for _ in range(config.bootstrap_samples):
         values: dict[frozenset[str], float] = {}
         for coalition, outcomes in hits.items():
             resampled = [outcomes[rng.randrange(n)] for _ in range(n)]
             values[coalition] = _mean(resampled)
-        shares = _share(_shapley(values, players))
+        phi = _shapley(values, players)
+        shares = _signed_shares(phi)
         for p in players:
-            samples[p].append(shares[p])
+            phi_samples[p].append(phi[p])
+            share_samples[p].append(shares[p])
     alpha = (1.0 - config.confidence) / 2.0
-    ci: dict[str, tuple[float, float]] = {}
-    for p in players:
-        ordered = sorted(samples[p])
-        ci[p] = (
-            _percentile(ordered, alpha),
-            _percentile(ordered, 1.0 - alpha),
-        )
-    return ci
+
+    def _ci(samples: Mapping[str, Sequence[float]]) -> dict[str, tuple[float, float]]:
+        out: dict[str, tuple[float, float]] = {}
+        for p in players:
+            ordered = sorted(samples[p])
+            out[p] = (
+                _percentile(ordered, alpha),
+                _percentile(ordered, 1.0 - alpha),
+            )
+        return out
+
+    return _ci(phi_samples), _ci(share_samples)
 
 
 def _evaluate(
@@ -371,8 +406,17 @@ def attribute(
 
     values = {coalition: _mean(outcomes) for coalition, outcomes in hits.items()}
     phi = _shapley(values, players)
-    raw_shares = _share(phi)
-    share_ci = _bootstrap_share_ci(hits, players, config)
+
+    # Shapley efficiency: the values must add up to the game's total effect.
+    total_effect = values[frozenset(players)] - values[frozenset()]
+    assert abs(sum(phi.values()) - total_effect) <= 1e-9, (
+        f"Shapley efficiency violated: sum(phi)={sum(phi.values())!r} != "
+        f"total_effect={total_effect!r}"
+    )
+
+    shares = _signed_shares(phi)
+    no_effect = all(value == 0.0 for value in phi.values())
+    shapley_ci, share_ci = _bootstrap_ci(hits, players, config)
 
     if "system" in groups:
         v_system = values[frozenset({"system"})]
@@ -396,17 +440,17 @@ def attribute(
         _coalition_key(coalition): value for coalition, value in values.items()
     }
     shapley = {p: phi[p] for p in players}
-    # Point shares are clamped for sane reporting; CIs stay on the raw scale so
-    # a true share sitting on the [0, 1] boundary is not spuriously excluded.
-    shares = {p: min(1.0, max(0.0, raw_shares[p])) for p in players}
 
     return AttributionResult(
         target_canon=target_canon,
         origin_classes=tuple(players),
         coalition_values=coalition_values,
         shapley=shapley,
+        shapley_ci=shapley_ci,
         shares=shares,
         share_ci=share_ci,
+        total_effect=total_effect,
+        no_effect=no_effect,
         self_originated=self_originated,
         top_class=top_class,
         drilldown=drilldown,
