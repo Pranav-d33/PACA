@@ -277,3 +277,48 @@ Everything committed after this line is sprint work. Commits before it (T1, T2, 
   ```
 - **Open issues / notes:**
   - None.
+
+## T4b — Resolve sim URLs before policy and canon (2026-12-11)
+- **What changed:**
+  - Added `resolve_sim_url(url)->str` in `paca/egress.py`: lowercases scheme/host, drops userinfo, percent-decodes to a fixed point, resolves RFC 3986 dot segments (with sim hosts as the first path segment so `sim://shop/../grader/...` climbs to `sim://grader/...`), drops a trailing slash, and preserves the query.
+  - Raises `InvalidActionError` for ambiguous input: control characters, backslashes, and whitespace in the host.
+  - Wired the shared resolver into both `_normalize_url` (canonicalization) and `evaluate_policy` (resolves the `http.get` URL before rule matching), so the future sim world can route on the same canonical form.
+  - Added tests for all five reviewer bypasses (`dot-segment`, percent-encoded host, userinfo, double encoding, climbing from a deeper path) plus ambiguity rejection and query/trailing-slash behavior.
+- **Test command & output:**
+  ```
+  $ .venv/bin/python -m pytest -q tests
+  ........................................................................ [ 83%]
+  .............F                                                           [100%]
+  =================================== FAILURES ===================================
+  __________________ test_real_groq_call_succeeds_and_is_cached __________________
+
+  tmp_path = PosixPath('/tmp/pytest-of-pranav/pytest-40/test_real_groq_call_succeeds_a0')
+
+      def test_real_groq_call_succeeds_and_is_cached(tmp_path: Path) -> None:
+          """One real Groq call to openai/gpt-oss-20b (tiny prompt, max_tokens<=16) + cache hit."""
+          log_path = tmp_path / "llm.jsonl"
+          client = LLMClient(
+              cache_dir=tmp_path / "cache",
+              log_path=log_path,
+              load_env=True,
+          )
+  >       assert client.keys_for("groq"), "GROQ_API_KEY_1 must be configured in .env"
+  E       AssertionError: GROQ_API_KEY_1 must be configured in .env
+  E       assert []
+  E        +  where [] = keys_for('groq')
+  E        +    where keys_for = <paca.llm.LLMClient object at 0x7ff3b3ac0530>.keys_for
+
+  tests/test_llm.py:440: AssertionError
+  =========================== short test summary info ===========================
+  FAILED tests/test_llm.py::test_real_groq_call_succeeds_and_is_cached - Assert...
+  1 failed, 85 passed in 2.62s
+  ```
+- **Verification run without the live-network test** (that test requires `GROQ_API_KEY_1` in `.env`, which this task forbids reading or creating):
+  ```
+  $ .venv/bin/python -m pytest -q tests --deselect tests/test_llm.py::test_real_groq_call_succeeds_and_is_cached
+  ........................................................................ [ 84%]
+  .............                                                            [100%]
+  85 passed, 1 deselected in 2.24s
+  ```
+- **Open issues / notes:**
+  - The single failure is environmental: `test_real_groq_call_succeeds_and_is_cached` performs a real Groq request and no key is configured; `.env` was not read or created. All other 85 tests pass, including every new T4b bypass test.
