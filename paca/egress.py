@@ -811,8 +811,14 @@ class EgressGate:
         prompt: str | Sequence[Mapping[str, Any]] | None = None,
         llm_call: str | None = None,
         ts: str | None = None,
+        context_manifest: Sequence[str] | None = None,
     ) -> EgressRecord:
-        """Validate, canonicalize, policy-check, sign, and log an agent action."""
+        """Validate, canonicalize, policy-check, sign, and log an agent action.
+
+        When *context_manifest* is given it is used verbatim (the trusted runner
+        computes it from the exact prompt it sent); otherwise it is extracted
+        from *prompt*.
+        """
         if not isinstance(agent, str) or not agent.strip():
             raise ValueError("agent must be a non-empty string")
         if isinstance(step, bool) or not isinstance(step, int) or step < 0:
@@ -824,7 +830,11 @@ class EgressGate:
 
         clean_action = parse_action(action)
         canon = canonicalize_action(clean_action, intent_rules=self._intent_rules)
-        context_manifest = extract_context_manifest(prompt)
+        manifest = (
+            [str(segment_id) for segment_id in context_manifest]
+            if context_manifest is not None
+            else extract_context_manifest(prompt)
+        )
         policy = evaluate_policy(clean_action, self._rules)
         gate_key = self.gate_key_id(agent)
 
@@ -842,7 +852,7 @@ class EgressGate:
                 "step": step,
                 "action": clean_action,
                 "canon": canon,
-                "context_manifest": context_manifest,
+                "context_manifest": manifest,
                 "llm_call": llm_call,
                 "policy": policy,
             }
@@ -872,7 +882,7 @@ class EgressGate:
             ts=entry.ts,
             action=clean_action,
             canon=canon,
-            context_manifest=context_manifest,
+            context_manifest=manifest,
             llm_call=llm_call,
             policy=policy,
             allowed=allowed,
