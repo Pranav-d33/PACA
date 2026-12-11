@@ -10,3 +10,6 @@ runs/raw/
 *.sqlite
 *.db
 .cache/
+
+# experiment outputs (never commit raw run data)
+runs/
