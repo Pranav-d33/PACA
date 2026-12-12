@@ -111,13 +111,13 @@ def _build_client(
     if stub:
         from tests.stub_model import StubModel
 
+        # Stub runs never see real keys and never touch the real spend ledger.
         env: dict[str, str] = {
             "GROQ_API_KEY_1": "stub-internal",
             "GROQ_API_KEY_1_ACCOUNT": "stub",
+            "ANTHROPIC_API_KEY_1": "stub-internal",
+            "PACA_SPEND_FILE": str(cache_dir / "stub_spend.json"),
         }
-        # Allow anthropic keys if present (for stub agents with anthropic provider)
-        if os.environ.get("ANTHROPIC_API_KEY_1"):
-            env["ANTHROPIC_API_KEY_1"] = os.environ["ANTHROPIC_API_KEY_1"]
         return LLMClient(
             cache_dir=cache_dir,
             log_path=log_path,
@@ -744,12 +744,15 @@ def run_experiment(
     used_providers: set[str] = {
         agent_configs[name]["provider"] for name in names
     }
-    if used_providers == {"anthropic"}:
-        transport = "anthropic"
-    elif used_providers - {"anthropic"}:
-        transport = "openai-compatible"
-    else:
-        transport = "StubModel" if stub else "openai-compatible"
+    def _transport_of(provider: str) -> str:
+        if stub:
+            return "StubModel"
+        return "anthropic" if provider == "anthropic" else "openai-compatible"
+
+    per_agent_transport = {name: _transport_of(agent_configs[name]["provider"]) for name in names}
+    distinct = set(per_agent_transport.values())
+    # A single label when every agent uses the same transport; otherwise the per-agent mapping.
+    transport: str | dict[str, str] = distinct.pop() if len(distinct) == 1 else per_agent_transport
 
     # Temperature: null for anthropic agents since none is sent
     has_anthropic = any(
