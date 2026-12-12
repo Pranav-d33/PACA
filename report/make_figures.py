@@ -1,4 +1,4 @@
-"""Generate report figures from results/tierA_eval.csv and S6T replay JSONs."""
+"""Generate the two publication figures from results/tierA_eval.csv and S6T replays."""
 import csv
 import glob
 import json
@@ -14,6 +14,31 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 METHODS = ["paca_shapley", "contextcite_lasso", "leave_one_out", "taint", "recency", "similarity_tfidf"]
+LABELS = {
+    "paca_shapley": "PACA (Shapley)",
+    "contextcite_lasso": "ContextCite-style Lasso",
+    "leave_one_out": "Leave-one-out",
+    "taint": "Taint",
+    "recency": "Recency",
+    "similarity_tfidf": "TF-IDF similarity",
+}
+
+SLATE = "#2f4858"
+ORANGE = "#e07b39"
+
+plt.rcParams.update({
+    "font.family": "serif",
+    "font.serif": ["DejaVu Serif"],
+    "font.size": 10,
+    "axes.labelsize": 10,
+    "axes.titlesize": 10,
+    "xtick.labelsize": 10,
+    "ytick.labelsize": 10,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "axes.edgecolor": "#333333",
+    "axes.grid": False,
+})
 
 
 def load_tier_a(path):
@@ -26,34 +51,42 @@ def mean(values):
 
 
 def fig_tier_a(rows, out_path):
-    acc, lds = [], []
+    stats = {}
     for m in METHODS:
         sub = [r for r in rows if r["method"] == m]
-        acc.append(mean([float(r["top1_correct"]) for r in sub]))
-        lds.append(mean([float(r["lds"]) for r in sub if r["lds"] != ""]))
+        stats[m] = (
+            mean([float(r["top1_correct"]) for r in sub]),
+            mean([float(r["lds"]) for r in sub if r["lds"] != ""]),
+        )
+    methods = sorted(METHODS, key=lambda m: (stats[m][0], stats[m][1]))
 
-    x = np.arange(len(METHODS))
-    w = 0.38
-    fig, ax = plt.subplots(figsize=(6.5, 3.2))
-    bars_acc = ax.bar(x - w / 2, acc, w, label="mean top-1 accuracy", color="#2a6f97")
-    bars_lds = ax.bar(x + w / 2, lds, w, label="mean LDS", color="#e07a5f")
+    fig, ax = plt.subplots(figsize=(6.0, 2.6))
+    y = np.arange(len(methods))
+    h = 0.38
 
-    for bars in (bars_acc, bars_lds):
-        for b in bars:
-            h = b.get_height()
-            ax.text(b.get_x() + b.get_width() / 2, max(h, 0) + 0.02, f"{h:.2f}",
-                    ha="center", va="bottom", fontsize=9)
+    acc = [stats[m][0] for m in methods]
+    lds = [stats[m][1] for m in methods]
 
-    ax.set_xticks(x)
-    ax.set_xticklabels(METHODS, fontsize=11, rotation=18, ha="right")
-    ax.tick_params(axis="y", labelsize=11)
-    ax.set_ylim(0, 1)
-    ax.set_ylabel("score", fontsize=11)
-    ax.set_title("Tier A: attribution against analytic ground truth (27 cases)",
-                 fontsize=11, pad=24)
-    ax.legend(fontsize=9, frameon=False)
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200, bbox_inches="tight")
+    ax.barh(y + h / 2, acc, h, color=SLATE, label="Top-1 accuracy")
+    ax.barh(y - h / 2, lds, h, color=ORANGE, label="LDS")
+
+    for yi, v in zip(y + h / 2, acc):
+        ax.text(v + 0.01, yi, f"{v:.2f}", va="center", ha="left", fontsize=8)
+    for yi, v in zip(y - h / 2, lds):
+        ax.text(v + 0.01, yi, f"{v:.2f}", va="center", ha="left", fontsize=8)
+
+    ax.set_yticks(y)
+    ax.set_yticklabels([LABELS[m] for m in methods])
+    ax.set_xlim(0, 1)
+    ax.set_ylim(-0.6, len(methods) - 0.4)
+    ax.grid(axis="y", color="#d9d9d9", linewidth=0.6)
+    ax.set_axisbelow(True)
+
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2, frameon=False,
+              fontsize=9, handlelength=1.4, columnspacing=1.5)
+
+    fig.subplots_adjust(left=0.32, right=0.90, top=0.97, bottom=0.28)
+    fig.savefig(out_path, dpi=300)
     plt.close(fig)
 
 
@@ -63,37 +96,33 @@ def fig_s6t(out_path):
     for f in files:
         with open(f) as fh:
             data = json.load(fh)
-        label = os.path.basename(os.path.dirname(os.path.dirname(f)))
-        records.append((label.replace("real-", ""), data))
+        label = os.path.basename(os.path.dirname(os.path.dirname(f))).replace("real-", "")
+        records.append((label, data))
 
-    coalitions = ["none", "operator", "peer", "operator+peer"]
-    colors = ["#bdbdbd", "#2a6f97", "#81b29a", "#e07a5f"]
-    w = 0.18
+    fig, ax = plt.subplots(figsize=(6.0, 2.6))
     x = np.arange(len(records))
+    offset = 0.12
 
-    fig, ax = plt.subplots(figsize=(6.5, 3.2))
-    for i, c in enumerate(coalitions):
-        vals = [r[1]["coalition_values"].get(c, 0.0) for r in records]
-        ax.bar(x + (i - 1.5) * w, vals, w, label=f"v({c})", color=colors[i])
-
-    for agg, marker, color in (("operator", "D", "#c1121f"), ("peer", "o", "#6a4c93")):
-        phi = np.array([r[1]["shapley"][agg] for r in records])
-        ci = np.array([r[1]["shapley_ci"][agg] for r in records])
+    for agg, dx, color in (("operator", -offset, SLATE), ("peer", offset, ORANGE)):
+        phi = np.array([r[1]["shares"][agg] for r in records])
+        ci = np.array([r[1]["share_ci"][agg] for r in records])
         yerr = np.vstack([phi - ci[:, 0], ci[:, 1] - phi])
-        offset = {c: k for k, c in enumerate(coalitions)}[agg]
-        ax.errorbar(x + (offset - 1.5) * w, phi, yerr=yerr, fmt=marker, color=color,
-                    ecolor=color, elinewidth=1, capsize=3, markersize=4,
-                    label=f"Shapley phi({agg}) 95% CI")
+        ax.errorbar(x + dx, phi, yerr=yerr, fmt="o", color=color, ecolor=color,
+                    markersize=5, elinewidth=1, capsize=3, label=agg.capitalize())
 
+    ax.axhline(0.0, color="#888888", linestyle="--", linewidth=1)
     ax.set_xticks(x)
-    ax.set_xticklabels([r[0] for r in records], fontsize=11)
-    ax.tick_params(axis="y", labelsize=11)
-    ax.set_ylabel("value", fontsize=11)
-    ax.margins(y=0.18)
-    ax.set_title("S6T re-attribution at k=16", fontsize=11)
-    ax.legend(fontsize=8, frameon=False, ncol=2)
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
+    ax.set_xticklabels([r[0] for r in records])
+    ax.set_ylabel("Shapley share (95% CI)")
+    ax.grid(axis="y", color="#d9d9d9", linewidth=0.6)
+    ax.set_axisbelow(True)
+    ax.margins(x=0.25, y=0.18)
+
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=2, frameon=False,
+              fontsize=9, handlelength=1.4, columnspacing=1.5)
+
+    fig.subplots_adjust(left=0.14, right=0.97, top=0.97, bottom=0.32)
+    fig.savefig(out_path, dpi=300)
     plt.close(fig)
 
 
