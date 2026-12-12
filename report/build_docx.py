@@ -106,12 +106,18 @@ def main(template, md_path, out, affiliation="Independent Researcher"):
         for side, sz in (("top", "8"), ("bottom", "8"), ("insideH", "2")):
             etree.SubElement(bd, q(side), {q("val"): "single", q("sz"): sz, q("space"): "0", q("color"): "808080"})
         grid = etree.SubElement(tbl, q("tblGrid"))
-        for _ in rows[0]: etree.SubElement(grid, q("gridCol"), {q("w"): str(9360 // len(rows[0]))})
+        lens = [max(len(r[i]) for r in rows) + 4 for i in range(len(rows[0]))]
+        widths = [int(9360 * l / sum(lens)) for l in lens]
+        for w_ in widths: etree.SubElement(grid, q("gridCol"), {q("w"): str(w_)})
         for ri, row in enumerate(rows):
             tr = etree.SubElement(tbl, q("tr"))
-            for cell in row:
-                tc = etree.SubElement(tr, q("tc")); p = etree.SubElement(tc, q("p"))
+            trpr = etree.SubElement(tr, q("trPr")); etree.SubElement(trpr, q("cantSplit"))
+            for ci, cell in enumerate(row):
+                tc = etree.SubElement(tr, q("tc"))
+                tcpr = etree.SubElement(tc, q("tcPr")); etree.SubElement(tcpr, q("tcW"), {q("w"): str(widths[ci]), q("type"): "dxa"})
+                p = etree.SubElement(tc, q("p"))
                 ppr = etree.SubElement(p, q("pPr"))
+                if ri < len(rows) - 1: etree.SubElement(ppr, q("keepNext"))
                 etree.SubElement(ppr, q("spacing"), {q("before"): "30", q("after"): "30", q("line"): "240", q("lineRule"): "auto"})
                 r = etree.SubElement(p, q("r"))
                 rp = copy.deepcopy(base) if base is not None else etree.Element(q("rPr"))
@@ -131,7 +137,7 @@ def main(template, md_path, out, affiliation="Independent Researcher"):
                          Id=rid, Type=f"{R}/image", Target=f"media/{fname}")
         with open(src, "rb") as f:
             f.read(16); w, h = struct.unpack(">II", f.read(8))
-        cx = int(6.0 * 914400); cy = int(cx * h / w)
+        cx = int(5.0 * 914400); cy = int(cx * h / w)
         p = etree.Element(q("p")); ppr = etree.SubElement(p, q("pPr")); etree.SubElement(ppr, q("jc"), {q("val"): "center"})
         p.append(etree.fromstring(f'''<w:r xmlns:w="{W}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="{R}">
@@ -159,7 +165,14 @@ def main(template, md_path, out, affiliation="Independent Researcher"):
         if re.match(r"\d+\. ", lines[0]):
             for l in lines: para("body", l)
             blank(); continue
-        para("body", " ".join(lines)); blank()
+        txt = " ".join(lines)
+        pp = para("body", txt)
+        if txt.startswith("**Table"):
+            ppr = pp.find("w:pPr", NS)
+            if ppr is None: ppr = etree.Element(q("pPr")); pp.insert(0, ppr)
+            ppr.insert(0, etree.Element(q("keepNext")))
+        else:
+            blank()
 
     rels.write(os.path.join(U, "_rels/document.xml.rels"), xml_declaration=True, encoding="UTF-8", standalone=True)
     ctp = os.path.join(tmp, "[Content_Types].xml"); ct = open(ctp).read()
