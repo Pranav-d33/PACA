@@ -628,3 +628,7 @@ Verification that every numeric token in §7 appears verbatim in `report/tables.
 ## T15b verification (Claude)
 - Table 4 matches the k=16 attribution JSONs exactly. Every number in the Results section appears verbatim in report/tables.md (automated audit); no overclaiming terms found.
 - Fix needed: Table 2 includes the S6T k=4 rows, which are superseded noise; restrict Table 2 to the S3 actions or mark the S6T rows superseded by Table 4.
+
+## Abstract verification (Claude)
+- All numbers in report/abstract.md appear verbatim in tables.md. Fixed one factual error ("2 actions with non-zero peer Shapley": all 3 S6T actions have positive peer phi per Table 4), softened "only when" to "in our real runs", and clarified the 6-38 percent range.
+- Finding: the free models fail silently when a task asks them to read report/report.md or other large files; tasks that write to separate small files work.
