@@ -745,8 +745,7 @@ def run_experiment(
         agent_configs[name]["provider"] for name in names
     }
     def _transport_of(provider: str) -> str:
-        if stub:
-            return "StubModel"
+        # Provider transport; stub runs are marked separately by manifest["stub"].
         return "anthropic" if provider == "anthropic" else "openai-compatible"
 
     per_agent_transport = {name: _transport_of(agent_configs[name]["provider"]) for name in names}
