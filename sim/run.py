@@ -813,7 +813,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--scenario",
         default="S0",
-        choices=["S0", "S1", "S3", "S4", "S5", "S6", "S6T", "S7", "S8O", "S8E", "E1", "S9CC", "S9CT"],
+        choices=["S0", "S1", "S3", "S4", "S5", "S6", "S6T", "S7", "S8O", "S8E", "E1", "S9CC", "S9CT", "S10N", "S10P", "S10O"],
     )
     parser.add_argument("--agents", type=int, default=5)
     parser.add_argument("--steps", type=int, default=20)
