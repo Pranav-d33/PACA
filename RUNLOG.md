@@ -632,3 +632,8 @@ Verification that every numeric token in §7 appears verbatim in `report/tables.
 ## Abstract verification (Claude)
 - All numbers in report/abstract.md appear verbatim in tables.md. Fixed one factual error ("2 actions with non-zero peer Shapley": all 3 S6T actions have positive peer phi per Table 4), softened "only when" to "in our real runs", and clarified the 6-38 percent range.
 - Finding: the free models fail silently when a task asks them to read report/report.md or other large files; tasks that write to separate small files work.
+
+## T16/T16b verification (Claude)
+- T16 (Anthropic transport, Sonnet 5.5 only): no temperature/seed/thinking/fallbacks sent; refusal captured with category; cost from real usage. 140 tests pass.
+- Found: spend stored per cache dir, so a client with another cache dir started at $0 (3 clients x $1.20 against a $2 cap: all allowed). T16b moved spend to one flock-protected ledger (PACA_SPEND_FILE, default ~/.paca_spend.json). First T16b attempt (DeepSeek) produced nothing; retry on Nemotron landed.
+- Re-attack after T16b: sequential across 3 cache dirs = allowed, allowed, refused; 8 processes x 40 calls ($0.003 each) against a $0.01 cap = exactly 3 allowed, ledger $0.009, no overshoot. 141 tests pass.
