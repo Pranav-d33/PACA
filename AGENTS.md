@@ -52,7 +52,7 @@ estimated cost. Raw LLM request/response logs go to `runs/<run_id>/llm.jsonl`, l
 ## Engineering conventions
 - Python 3.12+, `uv` or `pip` + `requirements.txt`, `pytest`. Type hints. Small modules.
 - Layout: `paca/` (library), `sim/` (world + scenarios), `analysis/` (attribution, behavioral, eval),
-  `modal_jobs/`, `tests/`, `runs/` (gitignored raw data), `results/` (generated tables/figures only).
+  `tests/`, `runs/` (gitignored raw data), `results/` (generated tables/figures only).
 - One commit per task, message `T<id>: <summary>`. Do not commit `.env` or `runs/raw/`.
 - After each task, append to `RUNLOG.md`: task id, what changed, exact test command + output, open issues.
 - Code that existed before Dec 11 must be listed under "Preexisting" in README.md (sprint rule).
