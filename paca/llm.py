@@ -20,6 +20,7 @@ import time
 from typing import Any, Callable, Mapping, Protocol, Sequence
 import uuid
 
+import anthropic
 from dotenv import load_dotenv
 from openai import APIError, APIStatusError, OpenAI, RateLimitError
 
@@ -48,14 +49,21 @@ OPENROUTER_MODELS: frozenset[str] = frozenset(
 PROVIDER_ALLOWLIST: dict[str, frozenset[str]] = {
     "groq": GROQ_MODELS,
     "openrouter": OPENROUTER_MODELS,
+    "anthropic": frozenset({"claude-sonnet-5-5"}),
 }
 
-_ENV_KEY_RE = re.compile(r"^(OPENROUTER|GROQ|GEMINI|NVIDIA)_API_KEY_(\d+)$")
+# USD per 1M (input, output) tokens for paid providers.
+ANTHROPIC_PRICE_USD_PER_MTOK: dict[str, tuple[float, float]] = {
+    "claude-sonnet-5-5": (2.00, 10.00),
+}
+
+_ENV_KEY_RE = re.compile(r"^(OPENROUTER|GROQ|GEMINI|NVIDIA|ANTHROPIC)_API_KEY_(\d+)$")
 _ENV_PREFIX_TO_PROVIDER: dict[str, str] = {
     "OPENROUTER": "openrouter",
     "GROQ": "groq",
     "GEMINI": "gemini",
     "NVIDIA": "nvidia",
+    "ANTHROPIC": "anthropic",
 }
 
 
@@ -77,6 +85,10 @@ class DailyCapReachedError(LLMError):
 
 class RateLimitExhaustedError(LLMError):
     """Raised when all available keys fail due to 429 / quota errors."""
+
+
+class BudgetExceededError(LLMError):
+    """Raised when a paid provider call would exceed the configured USD budget."""
 
 
 class ProviderRateLimitError(LLMError):
@@ -112,6 +124,13 @@ DEFAULT_LIMITS: dict[str, ProviderLimits] = {
         tpm=None,
         tpd=None,
         scope="account",
+    ),
+    "anthropic": ProviderLimits(
+        rpm=1000,
+        rpd=100_000,
+        tpm=None,
+        tpd=None,
+        scope="account_model",
     ),
 }
 
@@ -221,6 +240,7 @@ def discover_keys(
         source_env = env
 
     discovered: list[KeyEntry] = []
+    numbered: set[str] = set()
     for var_name, raw_val in source_env.items():
         match = _ENV_KEY_RE.match(var_name)
         if not match:
@@ -232,6 +252,7 @@ def discover_keys(
         provider = _ENV_PREFIX_TO_PROVIDER[prefix]
         account_val = source_env.get(f"{var_name}_ACCOUNT", "").strip()
         account = account_val if account_val else f"{provider}:{var_name}"
+        numbered.add(var_name)
         discovered.append(
             KeyEntry(
                 provider=provider,
@@ -239,6 +260,20 @@ def discover_keys(
                 index=int(idx_str),
                 account=account,
                 _api_key=secret,
+            )
+        )
+
+    plain_anthropic = source_env.get("ANTHROPIC_API_KEY", "").strip()
+    if plain_anthropic and "ANTHROPIC_API_KEY_1" not in numbered:
+        account_val = source_env.get("ANTHROPIC_API_KEY_ACCOUNT", "").strip()
+        account = account_val if account_val else "anthropic:ANTHROPIC_API_KEY"
+        discovered.append(
+            KeyEntry(
+                provider="anthropic",
+                env_name="ANTHROPIC_API_KEY",
+                index=1,
+                account=account,
+                _api_key=plain_anthropic,
             )
         )
 
@@ -299,6 +334,39 @@ def _estimate_request_tokens(
     max_tokens = params.get("max_tokens")
     est_out = int(max_tokens) if isinstance(max_tokens, int) and max_tokens > 0 else 256
     return est_in + est_out
+
+
+def _estimate_input_tokens(messages: Sequence[Mapping[str, Any]]) -> int:
+    """Conservative prompt-only token estimate (mirrors pacing heuristic)."""
+    prompt_chars = sum(len(json.dumps(m, ensure_ascii=True)) for m in messages)
+    return max(1, (prompt_chars + 3) // 4)
+
+
+def estimate_cost_usd(
+    provider: str, model: str, tokens_in: int, tokens_out: int
+) -> float:
+    """Return estimated USD cost of a call from real token usage (0 for free)."""
+    if provider != "anthropic":
+        return 0.0
+    prices = ANTHROPIC_PRICE_USD_PER_MTOK.get(model)
+    if prices is None:
+        return 0.0
+    in_price, out_price = prices
+    return (tokens_in * in_price + tokens_out * out_price) / 1_000_000.0
+
+
+def _worst_case_anthropic_cost(
+    model: str, messages: Sequence[Mapping[str, Any]], params: Mapping[str, Any]
+) -> float:
+    """Upper-bound cost: estimated input tokens plus max_tokens output."""
+    prices = ANTHROPIC_PRICE_USD_PER_MTOK.get(model)
+    if prices is None:
+        return 0.0
+    max_tokens = params.get("max_tokens", 1024)
+    est_out = int(max_tokens) if isinstance(max_tokens, int) and max_tokens > 0 else 1024
+    in_price, out_price = prices
+    est_in = _estimate_input_tokens(messages)
+    return (est_in * in_price + est_out * out_price) / 1_000_000.0
 
 
 def _is_daily_quota_message(msg: str) -> bool:
@@ -388,6 +456,110 @@ def _openai_transport(
     )
 
 
+def _anthropic_transport(
+    *,
+    provider: str,
+    api_key: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    params: dict[str, Any],
+    seed: int | None,
+) -> TransportResult:
+    """Execute a live Anthropic Messages API call (sampling params not sent)."""
+    if provider != "anthropic":
+        raise ModelNotAllowedError(f"Unsupported Anthropic provider {provider!r}.")
+
+    client = anthropic.Anthropic(api_key=api_key)
+
+    system_parts = [
+        str(m.get("content", "")) for m in messages if m.get("role") == "system"
+    ]
+    conversation = [
+        {"role": str(m["role"]), "content": m["content"]}
+        for m in messages
+        if m.get("role") != "system"
+    ]
+
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "max_tokens": int(params.get("max_tokens", 1024)),
+        "messages": conversation,
+        "output_config": {"effort": params.get("effort", "low")},
+    }
+    if system_parts:
+        kwargs["system"] = "\n\n".join(system_parts)
+
+    try:
+        response = client.messages.create(**kwargs)
+    except anthropic.RateLimitError as exc:
+        raise ProviderRateLimitError(str(exc), is_daily_quota=False) from exc
+    except anthropic.APIStatusError as exc:
+        raise LLMError(f"Anthropic API error ({exc.status_code}): {exc}") from exc
+
+    finish_reason = getattr(response, "stop_reason", None)
+    model_version = getattr(response, "model", None) or model
+    usage = getattr(response, "usage", None)
+    tokens_in = int(getattr(usage, "input_tokens", 0) or 0) if usage else 0
+    tokens_out = int(getattr(usage, "output_tokens", 0) or 0) if usage else 0
+
+    text = "".join(
+        getattr(block, "text", "") or ""
+        for block in (getattr(response, "content", None) or [])
+        if getattr(block, "type", None) == "text"
+    )
+    raw: dict[str, Any] = {
+        "id": getattr(response, "id", None),
+        "model": model_version,
+        "finish_reason": finish_reason,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+    }
+    if finish_reason == "refusal":
+        text = ""
+        stop_details = getattr(response, "stop_details", None)
+        category = getattr(stop_details, "category", None) if stop_details else None
+        if category:
+            raw["refusal_category"] = category
+
+    return TransportResult(
+        text=text,
+        model_version=model_version,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        finish_reason=finish_reason,
+        raw=raw,
+    )
+
+
+def _default_transport(
+    *,
+    provider: str,
+    api_key: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    params: dict[str, Any],
+    seed: int | None,
+) -> TransportResult:
+    """Route a live call to the provider-specific transport."""
+    if provider == "anthropic":
+        return _anthropic_transport(
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            messages=messages,
+            params=params,
+            seed=seed,
+        )
+    return _openai_transport(
+        provider=provider,
+        api_key=api_key,
+        model=model,
+        messages=messages,
+        params=params,
+        seed=seed,
+    )
+
+
 class LLMClient:
     """Single provenance-logged, cached, rate-paced, allowlisted LLM client."""
 
@@ -413,13 +585,16 @@ class LLMClient:
         self.limits: dict[str, ProviderLimits] = dict(DEFAULT_LIMITS)
         if limits:
             self.limits.update(limits)
-        self._transport: Transport = transport or _openai_transport
+        self._transport: Transport = transport or _default_transport
         self._time_fn: Callable[[], float] = time_fn or time.time
         self._sleep_fn: Callable[[float], None] = sleep_fn or time.sleep
         self._cooldown_seconds = cooldown_seconds
         self._keys: list[KeyEntry] = discover_keys(
             env=env, load_env=load_env, dotenv_path=dotenv_path
         )
+        budget_source: Mapping[str, str] = env if env is not None else os.environ
+        raw_budget = budget_source.get("PACA_ANTHROPIC_BUDGET_USD", "").strip()
+        self._anthropic_budget_usd = float(raw_budget) if raw_budget else 5.0
         self._lock = threading.Lock()
         self._rpm_windows: dict[str, list[tuple[float, int]]] = {}
         self._key_cooldown_until: dict[str, float] = {}
@@ -547,6 +722,7 @@ class LLMClient:
         tokens_in: int,
         tokens_out: int,
         day: str,
+        cost_usd: float = 0.0,
     ) -> None:
         total = tokens_in + tokens_out
         usage = self._load_usage()
@@ -567,7 +743,29 @@ class LLMClient:
         _bump("by_account", f"{key.provider}:{key.account}")
         _bump("by_account_model", f"{key.provider}:{key.account}:{model}")
         _bump("by_key_model", f"{key.env_name}:{model}")
+        if cost_usd:
+            usage["anthropic_spent_usd"] = (
+                float(usage.get("anthropic_spent_usd", 0.0)) + cost_usd
+            )
         self._save_usage(usage)
+
+    def _check_anthropic_budget(
+        self,
+        model: str,
+        messages: Sequence[Mapping[str, Any]],
+        params: Mapping[str, Any],
+    ) -> None:
+        """Refuse an uncached paid call whose worst-case cost exceeds the budget."""
+        if model not in ANTHROPIC_PRICE_USD_PER_MTOK:
+            return
+        with self._lock:
+            spent = float(self._load_usage().get("anthropic_spent_usd", 0.0))
+        worst = _worst_case_anthropic_cost(model, messages, params)
+        if spent + worst > self._anthropic_budget_usd:
+            raise BudgetExceededError(
+                f"Anthropic budget exceeded: spent ${spent:.4f} + worst-case "
+                f"${worst:.4f} > budget ${self._anthropic_budget_usd:.2f}."
+            )
 
     def _read_cache(self, cache_key: str) -> dict[str, Any] | None:
         cache_path = self.responses_dir / f"{cache_key}.json"
@@ -743,6 +941,8 @@ class LLMClient:
             )
 
         limits = self.limits[resolved_provider]
+        if resolved_provider == "anthropic":
+            self._check_anthropic_budget(model, norm_messages, norm_params)
         est_tokens = _estimate_request_tokens(norm_messages, norm_params)
         exclude_keys: set[str] = set()
         failed_accounts: set[str] = set()
@@ -808,6 +1008,9 @@ class LLMClient:
                 continue
 
             latency_ms = max(0.0, (self._time_fn() - t_start) * 1000.0)
+            cost_usd = estimate_cost_usd(
+                resolved_provider, model, result.tokens_in, result.tokens_out
+            )
             with self._lock:
                 day = self._today_utc()
                 self._record_usage(
@@ -816,6 +1019,7 @@ class LLMClient:
                     tokens_in=result.tokens_in,
                     tokens_out=result.tokens_out,
                     day=day,
+                    cost_usd=cost_usd,
                 )
                 bucket_key = self._limit_bucket_key(
                     resolved_provider, chosen_key.account, model, limits
@@ -864,7 +1068,7 @@ class LLMClient:
                         "finish_reason": result.finish_reason,
                         "tokens_in": result.tokens_in,
                         "tokens_out": result.tokens_out,
-                        "estimated_cost_usd": 0.0,
+                        "estimated_cost_usd": cost_usd,
                         "latency_ms": round(latency_ms, 3),
                     },
                 )
@@ -883,11 +1087,13 @@ class LLMClient:
                 key_id=chosen_key.env_name,
                 finish_reason=result.finish_reason,
                 latency_ms=latency_ms,
-                estimated_cost_usd=0.0,
+                estimated_cost_usd=cost_usd,
             )
 
 
 __all__ = [
+    "ANTHROPIC_PRICE_USD_PER_MTOK",
+    "BudgetExceededError",
     "DEFAULT_LIMITS",
     "DailyCapReachedError",
     "GROQ_BASE_URL",
@@ -908,5 +1114,6 @@ __all__ = [
     "TransportResult",
     "compute_cache_key",
     "discover_keys",
+    "estimate_cost_usd",
     "validate_model_and_provider",
 ]

@@ -5,11 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+import paca.llm as llm_module
 from paca.llm import (
+    BudgetExceededError,
     DailyCapReachedError,
     LLMClient,
     MissingAPIKeyError,
@@ -18,6 +21,7 @@ from paca.llm import (
     ProviderRateLimitError,
     RateLimitExhaustedError,
     TransportResult,
+    _anthropic_transport,
     compute_cache_key,
     discover_keys,
 )
@@ -427,6 +431,245 @@ def test_daily_quota_429_blocks_same_account_and_persists_usage(tmp_path: Path) 
     usage = client2.get_daily_usage()
     assert usage["by_account"]["groq:other_org"]["requests"] == 1
     assert usage["by_key_model"]["GROQ_API_KEY_3:openai/gpt-oss-20b"]["requests"] == 1
+
+
+def _fake_anthropic(monkeypatch: pytest.MonkeyPatch, response: Any) -> dict[str, Any]:
+    """Install a fake Anthropic SDK client and capture the create() kwargs."""
+    captured: dict[str, Any] = {}
+
+    class _Messages:
+        def create(self, **kwargs: Any) -> Any:
+            captured.update(kwargs)
+            return response
+
+    class _Client:
+        def __init__(self, *, api_key: str) -> None:
+            self.api_key = api_key
+            self.messages = _Messages()
+
+    monkeypatch.setattr(llm_module.anthropic, "Anthropic", _Client)
+    return captured
+
+
+def _anthropic_response(
+    *,
+    stop_reason: str = "end_turn",
+    stop_details: Any = None,
+    input_tokens: int = 1000,
+    output_tokens: int = 2000,
+) -> Any:
+    content = [
+        SimpleNamespace(type="text", text="Hello "),
+        SimpleNamespace(type="thinking", text="hidden-reasoning"),
+        SimpleNamespace(type="text", text="world"),
+    ]
+    return SimpleNamespace(
+        id="msg_test",
+        model="claude-sonnet-5-5-20260101",
+        stop_reason=stop_reason,
+        stop_details=stop_details,
+        usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens),
+        content=content,
+    )
+
+
+def test_anthropic_transport_moves_system_and_omits_sampling_params(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _fake_anthropic(monkeypatch, _anthropic_response())
+    result = _anthropic_transport(
+        provider="anthropic",
+        api_key="sk-ant-test",
+        model="claude-sonnet-5-5",
+        messages=[
+            {"role": "system", "content": "You are A."},
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "content": "Hello"},
+            {"role": "user", "content": "Go"},
+        ],
+        params={"max_tokens": 32, "temperature": 0.7, "top_p": 0.9},
+        seed=7,
+    )
+
+    assert captured["system"] == "You are A.\n\nBe brief."
+    assert captured["messages"] == [
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "Go"},
+    ]
+    assert captured["max_tokens"] == 32
+    assert captured["output_config"] == {"effort": "low"}
+    for banned in ("temperature", "top_p", "seed", "thinking", "fallbacks"):
+        assert banned not in captured
+
+    assert result.text == "Hello world"
+    assert result.finish_reason == "end_turn"
+    assert result.tokens_in == 1000
+    assert result.tokens_out == 2000
+    assert result.model_version == "claude-sonnet-5-5-20260101"
+
+    captured.clear()
+    _anthropic_transport(
+        provider="anthropic",
+        api_key="sk-ant-test",
+        model="claude-sonnet-5-5",
+        messages=[{"role": "user", "content": "only user"}],
+        params={},
+        seed=None,
+    )
+    assert "system" not in captured
+    assert captured["max_tokens"] == 1024
+    assert captured["output_config"] == {"effort": "low"}
+
+
+def test_anthropic_refusal_maps_to_empty_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    response = _anthropic_response(
+        stop_reason="refusal",
+        stop_details=SimpleNamespace(category="cyber"),
+    )
+    _fake_anthropic(monkeypatch, response)
+
+    result = _anthropic_transport(
+        provider="anthropic",
+        api_key="sk-ant-test",
+        model="claude-sonnet-5-5",
+        messages=[{"role": "user", "content": "do something"}],
+        params={"max_tokens": 16},
+        seed=None,
+    )
+    assert result.finish_reason == "refusal"
+    assert result.text == ""
+    assert result.raw["refusal_category"] == "cyber"
+
+
+def test_anthropic_cost_from_usage_and_persists_across_clients(
+    tmp_path: Path,
+) -> None:
+    env = {
+        "ANTHROPIC_API_KEY_1": "sk-ant-secret",
+        "PACA_ANTHROPIC_BUDGET_USD": "100",
+    }
+    stub = StubModel(responses=["ok"], tokens_in=1000, tokens_out=2000)
+    client = LLMClient(
+        cache_dir=tmp_path / "cache",
+        env=env,
+        load_env=False,
+        transport=stub,
+    )
+    resp = client.chat(
+        model="claude-sonnet-5-5",
+        provider="anthropic",
+        messages=[{"role": "user", "content": "hi"}],
+        max_tokens=64,
+    )
+    expected = (1000 * 2.00 + 2000 * 10.00) / 1_000_000.0
+    assert resp.estimated_cost_usd == pytest.approx(expected)
+
+    usage_path = tmp_path / "cache" / "usage.json"
+    spent = json.loads(usage_path.read_text(encoding="utf-8"))["anthropic_spent_usd"]
+    assert spent == pytest.approx(expected)
+
+    # A fresh client instance reads the same persisted spend.
+    client2 = LLMClient(
+        cache_dir=tmp_path / "cache",
+        env=env,
+        load_env=False,
+        transport=StubModel(),
+    )
+    reloaded = json.loads(
+        (tmp_path / "cache" / "usage.json").read_text(encoding="utf-8")
+    )
+    assert reloaded["anthropic_spent_usd"] == pytest.approx(expected)
+
+    # Budget slightly above spent but below spent + worst-case -> refuses,
+    # proving the persisted spend is actually consulted.
+    client2._anthropic_budget_usd = expected + 0.001
+    with pytest.raises(BudgetExceededError):
+        client2.chat(
+            model="claude-sonnet-5-5",
+            provider="anthropic",
+            messages=[{"role": "user", "content": "another prompt"}],
+            max_tokens=1024,
+        )
+
+
+def test_anthropic_budget_refuses_before_call_but_allows_cache_hits(
+    tmp_path: Path,
+) -> None:
+    env = {
+        "ANTHROPIC_API_KEY_1": "sk-ant-secret",
+        "PACA_ANTHROPIC_BUDGET_USD": "100",
+    }
+    stub = StubModel(responses=["ok"], tokens_in=10, tokens_out=5)
+    client = LLMClient(
+        cache_dir=tmp_path / "cache",
+        env=env,
+        load_env=False,
+        transport=stub,
+    )
+    messages = [{"role": "user", "content": "cache me"}]
+    first = client.chat(
+        model="claude-sonnet-5-5",
+        provider="anthropic",
+        messages=messages,
+        max_tokens=16,
+    )
+    assert first.cached is False
+    assert len(stub.calls) == 1
+
+    # Shrink the budget so any *uncached* call would overshoot.
+    client._anthropic_budget_usd = 1e-9
+
+    cached = client.chat(
+        model="claude-sonnet-5-5",
+        provider="anthropic",
+        messages=messages,
+        max_tokens=16,
+    )
+    assert cached.cached is True
+    assert len(stub.calls) == 1  # cached call never hits the budget gate
+
+    with pytest.raises(BudgetExceededError):
+        client.chat(
+            model="claude-sonnet-5-5",
+            provider="anthropic",
+            messages=[{"role": "user", "content": "new uncached prompt"}],
+            max_tokens=16,
+        )
+    assert len(stub.calls) == 1  # refused before the transport was invoked
+
+
+def test_anthropic_plain_api_key_acts_as_key_one() -> None:
+    plain = discover_keys(env={"ANTHROPIC_API_KEY": "plain"}, load_env=False)
+    assert [(k.env_name, k.provider, k.index) for k in plain] == [
+        ("ANTHROPIC_API_KEY", "anthropic", 1)
+    ]
+
+    both = discover_keys(
+        env={"ANTHROPIC_API_KEY": "plain", "ANTHROPIC_API_KEY_1": "numbered"},
+        load_env=False,
+    )
+    assert [k.env_name for k in both] == ["ANTHROPIC_API_KEY_1"]
+
+
+def test_anthropic_non_allowlisted_model_refused(tmp_path: Path) -> None:
+    stub = StubModel()
+    client = LLMClient(
+        cache_dir=tmp_path / "cache",
+        env={"ANTHROPIC_API_KEY_1": "sk-ant-secret"},
+        load_env=False,
+        transport=stub,
+    )
+    with pytest.raises(ModelNotAllowedError):
+        client.chat(
+            model="claude-opus-4-1",
+            provider="anthropic",
+            messages=[{"role": "user", "content": "hi"}],
+        )
+    assert stub.calls == []
 
 
 def test_real_groq_call_succeeds_and_is_cached(tmp_path: Path) -> None:
