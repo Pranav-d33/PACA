@@ -144,6 +144,7 @@ def expected_credit(row: dict[str, str]) -> float | None:
 
 
 def real_metric_table(rows: list[dict[str, str]]) -> list[str]:
+    rows = [r for r in rows if not (r.get("case") or "").startswith("real-S6T-")]
     header = "| Method | k | Expected top-1 rate | Mean removal drop | Mean LDS |"
     sep = "|---|---|---|---|---|"
     lines = [header, sep]
@@ -263,7 +264,9 @@ def main() -> None:
     lines.append("")
     lines.append(
         "Tie rows count 0.5 only when the expected class is among the tied classes; "
-        "the `k` column is the replay budget recorded in `results/real_eval.csv`."
+        "the `k` column is the replay budget recorded in `results/real_eval.csv`. "
+        "S6T actions are excluded here because their k=4 results are superseded by "
+        "the k=16 re-attribution in Table 4."
     )
     lines.append("")
     lines.extend(real_metric_table(real))
