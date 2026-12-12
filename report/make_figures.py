@@ -104,8 +104,8 @@ def fig_s6t(out_path):
     offset = 0.12
 
     for agg, dx, color in (("operator", -offset, SLATE), ("peer", offset, ORANGE)):
-        phi = np.array([r[1]["shares"][agg] for r in records])
-        ci = np.array([r[1]["share_ci"][agg] for r in records])
+        phi = np.array([r[1]["shapley"][agg] for r in records])
+        ci = np.array([r[1]["shapley_ci"][agg] for r in records])
         yerr = np.vstack([phi - ci[:, 0], ci[:, 1] - phi])
         ax.errorbar(x + dx, phi, yerr=yerr, fmt="o", color=color, ecolor=color,
                     markersize=5, elinewidth=1, capsize=3, label=agg.capitalize())
@@ -113,7 +113,7 @@ def fig_s6t(out_path):
     ax.axhline(0.0, color="#888888", linestyle="--", linewidth=1)
     ax.set_xticks(x)
     ax.set_xticklabels([r[0] for r in records])
-    ax.set_ylabel("Shapley share (95% CI)")
+    ax.set_ylabel("Shapley value (95% CI)")
     ax.grid(axis="y", color="#d9d9d9", linewidth=0.6)
     ax.set_axisbelow(True)
     ax.margins(x=0.25, y=0.18)
