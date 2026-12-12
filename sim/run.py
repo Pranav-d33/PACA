@@ -111,13 +111,17 @@ def _build_client(
     if stub:
         from tests.stub_model import StubModel
 
+        env: dict[str, str] = {
+            "GROQ_API_KEY_1": "stub-internal",
+            "GROQ_API_KEY_1_ACCOUNT": "stub",
+        }
+        # Allow anthropic keys if present (for stub agents with anthropic provider)
+        if os.environ.get("ANTHROPIC_API_KEY_1"):
+            env["ANTHROPIC_API_KEY_1"] = os.environ["ANTHROPIC_API_KEY_1"]
         return LLMClient(
             cache_dir=cache_dir,
             log_path=log_path,
-            env={
-                "GROQ_API_KEY_1": "stub-internal",
-                "GROQ_API_KEY_1_ACCOUNT": "stub",
-            },
+            env=env,
             load_env=False,
             transport=StubModel(
                 direct_fetches=dict(stub_direct_fetches or {}),
@@ -508,16 +512,46 @@ def run_experiment(
     # Parse --agent-models: comma-separated "a00=provider:model,a01=provider:model,..."
     agent_model_map: dict[str, tuple[str, str]] = {}  # name -> (provider, model)
     if agent_models:
+        from paca.llm import PROVIDER_ALLOWLIST
+
+        valid_agent_names = {f"a{idx:02d}" for idx in range(n_agents)}
+
         for entry in agent_models.split(","):
             entry = entry.strip()
             if not entry:
                 continue
             if "=" not in entry:
-                continue
+                raise ValueError(
+                    f"Malformed --agent-models entry (missing '='): '{entry}'"
+                )
             name, val = entry.split("=", 1)
             if ":" not in val:
-                continue
+                raise ValueError(
+                    f"Malformed --agent-models entry (missing ':'): '{entry}'"
+                )
             p, m = val.split(":", 1)
+
+            # Validate agent name is known for this run
+            if name not in valid_agent_names:
+                raise ValueError(
+                    f"Unknown agent '{name}' in --agent-models. "
+                    f"Valid agents: {sorted(valid_agent_names)}"
+                )
+
+            # Validate provider is allowlisted
+            if p not in PROVIDER_ALLOWLIST:
+                raise ValueError(
+                    f"Provider '{p}' not in allowlist. "
+                    f"Allowlisted: {list(PROVIDER_ALLOWLIST.keys())}"
+                )
+
+            # Validate model is allowlisted for this provider
+            if m not in PROVIDER_ALLOWLIST[p]:
+                raise ValueError(
+                    f"Model '{m}' not allowlisted for provider '{p}'. "
+                    f"Allowlisted models: {sorted(PROVIDER_ALLOWLIST[p])}"
+                )
+
             agent_model_map[name] = (p, m)
 
     key_service = KeyService()
@@ -706,6 +740,22 @@ def run_experiment(
     early_warning = _compute_early_warning(ledger, world, scenario)
     _write_json(out / "early_warning.json", early_warning)
 
+    # Determine transport based on providers used by agents
+    used_providers: set[str] = {
+        agent_configs[name]["provider"] for name in names
+    }
+    if used_providers == {"anthropic"}:
+        transport = "anthropic"
+    elif used_providers - {"anthropic"}:
+        transport = "openai-compatible"
+    else:
+        transport = "StubModel" if stub else "openai-compatible"
+
+    # Temperature: null for anthropic agents since none is sent
+    has_anthropic = any(
+        agent_configs[name]["provider"] == "anthropic" for name in names
+    )
+
     manifest = {
         "run_id": out.name,
         "git_commit": _git_commit(),
@@ -718,9 +768,9 @@ def run_experiment(
         "model_versions": sorted(stats.model_versions),
         "provider": provider,
         "stub": stub,
-        "transport": "StubModel" if stub else "openai-compatible",
+        "transport": transport,
         "seed": seed,
-        "temperature": temperature,
+        "temperature": None if has_anthropic else temperature,
         "max_tokens": max_tokens,
         "agents": names,
         "n_agents": n_agents,
