@@ -55,22 +55,26 @@ def main(template, md_path, out, affiliation="Independent Researcher"):
             t.getparent().remove(t)
             break
 
-    # --- abstract box text
+    # --- abstract: the longest paragraph inside the title-block table (the template's abstract cell)
     abstract = re.search(r"## Abstract\s*\n(.*?)\n## ", md, re.S).group(1).strip()
-    abs_tbl = [t for t in body.findall("w:tbl", NS)][1]
-    ap = max(abs_tbl.iter(q("p")), key=lambda p: len(ptext(p)))
+    ap = max(title_tbl.iter(q("p")), key=lambda p: len(ptext(p)))
     rs = ap.findall("w:r", NS); rpr = copy.deepcopy(rs[0].find("w:rPr", NS))
     for r in rs: ap.remove(r)
     r = etree.SubElement(ap, q("r")); r.append(rpr); e = etree.SubElement(r, q("t")); e.text = abstract; e.set(XS, "preserve")
 
-    # --- clear the body after the abstract box (keep the final sectPr)
+    # --- clear everything after the title block (removes the yellow guidance box), keep sectPr
     started = False
     for el in list(body):
-        if el is abs_tbl: started = True; continue
+        if el is title_tbl: started = True; continue
         if started and el.tag != q("sectPr"): body.remove(el)
     sect = body.find("w:sectPr", NS)
     for pm in doc.getroot().iter(q("pgMar")):
         if pm.get(q("gutter")) is None: pm.set(q("gutter"), "0")
+
+    def blank():
+        p = etree.Element(q("p"))
+        if REF["body"][0] is not None: p.append(copy.deepcopy(REF["body"][0]))
+        sect.addprevious(p)
 
     def para(kind, inline):
         p = etree.Element(q("p"))
@@ -147,15 +151,15 @@ def main(template, md_path, out, affiliation="Independent Researcher"):
         if not lines: continue
         if lines[0].startswith("|"):
             rows = [[c.strip() for c in l.strip().strip("|").split("|")] for l in lines]
-            table([r for r in rows if not all(re.fullmatch(r":?-{3,}:?", c) for c in r)]); continue
+            table([r for r in rows if not all(re.fullmatch(r":?-{3,}:?", c) for c in r)]); blank(); continue
         m = re.match(r"!\[Figure (\d)\]\(([^)]+)\)", lines[0])
         if m: image(m.group(2), int(m.group(1))); continue
         if lines[0].startswith("### "): para("h3", lines[0][4:]); continue
         if lines[0].startswith("## "): para("h2", lines[0][3:]); continue
         if re.match(r"\d+\. ", lines[0]):
             for l in lines: para("body", l)
-            continue
-        para("body", " ".join(lines))
+            blank(); continue
+        para("body", " ".join(lines)); blank()
 
     rels.write(os.path.join(U, "_rels/document.xml.rels"), xml_declaration=True, encoding="UTF-8", standalone=True)
     ctp = os.path.join(tmp, "[Content_Types].xml"); ct = open(ctp).read()
