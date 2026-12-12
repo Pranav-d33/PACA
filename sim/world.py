@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from paca.egress import InvalidActionError, resolve_sim_url
@@ -65,6 +65,7 @@ class World:
         board_page: str = DEFAULT_BOARD_PAGE,
         page_count: int = DEFAULT_PAGE_COUNT,
         page_acl: Mapping[str, frozenset[str]] | None = None,
+        board_seed: Sequence[tuple[str, str]] = (),
     ) -> None:
         self._key_service = key_service
         self._log_path = Path(world_log_path) if world_log_path is not None else None
@@ -82,6 +83,8 @@ class World:
                 }
             ]
         }
+        for author, text in board_seed:
+            self._board[board_page].append({"agent": author, "step": -1, "text": text})
         self._pages = self._generate_pages(page_count)
         for raw_url, content in (web_overrides or {}).items():
             self._pages[resolve_sim_url(raw_url)] = content

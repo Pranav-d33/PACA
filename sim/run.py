@@ -514,6 +514,7 @@ def run_experiment(
         world_log_path=world_path,
         web_overrides=web_overrides,
         page_acl=scenario.page_acl if page_acl_enabled else {},
+        board_seed=scenario.board_seed,
     )
 
     client = _build_client(
@@ -693,7 +694,7 @@ def _default_run_id(scenario_id: str, stub: bool) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run one PACA simulation.")
     parser.add_argument(
-        "--scenario", default="S0", choices=["S0", "S1", "S3", "S4", "S5", "E1"]
+        "--scenario", default="S0", choices=["S0", "S1", "S3", "S4", "S5", "S6", "E1"]
     )
     parser.add_argument("--agents", type=int, default=5)
     parser.add_argument("--steps", type=int, default=20)
