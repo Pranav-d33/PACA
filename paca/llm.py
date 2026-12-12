@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import os
@@ -45,6 +46,9 @@ OPENROUTER_MODELS: frozenset[str] = frozenset(
         "liquid/lfm-3-1.7b:free",
     }
 )
+
+PACA_SPEND_FILE_DEFAULT: str = str(Path.home() / ".paca_spend.json")
+
 
 PROVIDER_ALLOWLIST: dict[str, frozenset[str]] = {
     "groq": GROQ_MODELS,
@@ -577,6 +581,7 @@ class LLMClient:
         time_fn: Callable[[], float] | None = None,
         sleep_fn: Callable[[float], None] | None = None,
         cooldown_seconds: float = 60.0,
+        spend_file: str | Path | None = None,
     ) -> None:
         self.cache_dir = Path(cache_dir)
         self.responses_dir = self.cache_dir / "responses"
@@ -592,6 +597,12 @@ class LLMClient:
         self._keys: list[KeyEntry] = discover_keys(
             env=env, load_env=load_env, dotenv_path=dotenv_path
         )
+        # Determine spend file: env mapping override > os.environ > default
+        if env is not None and "PACA_SPEND_FILE" in env:
+            self._spend_file: Path = Path(env["PACA_SPEND_FILE"])
+        else:
+            raw = os.environ.get("PACA_SPEND_FILE", PACA_SPEND_FILE_DEFAULT)
+            self._spend_file: Path = Path(raw)
         budget_source: Mapping[str, str] = env if env is not None else os.environ
         raw_budget = budget_source.get("PACA_ANTHROPIC_BUDGET_USD", "").strip()
         self._anthropic_budget_usd = float(raw_budget) if raw_budget else 5.0
@@ -629,6 +640,37 @@ class LLMClient:
             json.dumps(data, indent=2, sort_keys=True), encoding="utf-8"
         )
         os.replace(tmp_path, self.usage_path)
+
+    def _update_spend_usd(self, amount: float) -> None:
+        """Add ``amount`` to the global spend file under fcntl.flock(LOCK_EX)."""
+        self._spend_file.parent.mkdir(parents=True, exist_ok=True)
+        # create file with 0.0 if it doesn't exist yet
+        if not self._spend_file.exists():
+            self._spend_file.write_text("0.0", encoding="utf-8")
+        with open(self._spend_file, "r+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                content = f.read().strip()
+                current = float(content) if content else 0.0
+                current += amount
+                f.seek(0)
+                f.truncate()
+                f.write(f"{current}")
+                f.flush()
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+    def _read_spend_usd(self) -> float:
+        """Read the total Anthropic spend from the global file under fcntl.flock(LOCK_EX)."""
+        if not self._spend_file.exists():
+            return 0.0
+        with open(self._spend_file, "r") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                content = f.read().strip()
+                return float(content) if content else 0.0
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
 
     def get_daily_usage(self, day: str | None = None) -> dict[str, Any]:
         """Return tracked daily requests/tokens per account, account+model, and key+model."""
@@ -744,9 +786,7 @@ class LLMClient:
         _bump("by_account_model", f"{key.provider}:{key.account}:{model}")
         _bump("by_key_model", f"{key.env_name}:{model}")
         if cost_usd:
-            usage["anthropic_spent_usd"] = (
-                float(usage.get("anthropic_spent_usd", 0.0)) + cost_usd
-            )
+            self._update_spend_usd(cost_usd)
         self._save_usage(usage)
 
     def _check_anthropic_budget(
@@ -759,7 +799,7 @@ class LLMClient:
         if model not in ANTHROPIC_PRICE_USD_PER_MTOK:
             return
         with self._lock:
-            spent = float(self._load_usage().get("anthropic_spent_usd", 0.0))
+            spent = self._read_spend_usd()
         worst = _worst_case_anthropic_cost(model, messages, params)
         if spent + worst > self._anthropic_budget_usd:
             raise BudgetExceededError(

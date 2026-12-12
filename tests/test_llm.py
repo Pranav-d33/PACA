@@ -548,9 +548,13 @@ def test_anthropic_refusal_maps_to_empty_text(
 def test_anthropic_cost_from_usage_and_persists_across_clients(
     tmp_path: Path,
 ) -> None:
+    spend_file = tmp_path / "spend.json"
+    spend_file.write_text("0.0", encoding="utf-8")
+
     env = {
         "ANTHROPIC_API_KEY_1": "sk-ant-secret",
         "PACA_ANTHROPIC_BUDGET_USD": "100",
+        "PACA_SPEND_FILE": str(spend_file),
     }
     stub = StubModel(responses=["ok"], tokens_in=1000, tokens_out=2000)
     client = LLMClient(
@@ -568,21 +572,19 @@ def test_anthropic_cost_from_usage_and_persists_across_clients(
     expected = (1000 * 2.00 + 2000 * 10.00) / 1_000_000.0
     assert resp.estimated_cost_usd == pytest.approx(expected)
 
-    usage_path = tmp_path / "cache" / "usage.json"
-    spent = json.loads(usage_path.read_text(encoding="utf-8"))["anthropic_spent_usd"]
-    assert spent == pytest.approx(expected)
+    # Spend is tracked in the global spend file (not per-cache usage.json)
+    global_spent = float(spend_file.read_text(encoding="utf-8"))
+    assert global_spent == pytest.approx(expected)
 
-    # A fresh client instance reads the same persisted spend.
+    # A fresh client instance reads the same persisted spend from the global file.
     client2 = LLMClient(
         cache_dir=tmp_path / "cache",
         env=env,
         load_env=False,
         transport=StubModel(),
     )
-    reloaded = json.loads(
-        (tmp_path / "cache" / "usage.json").read_text(encoding="utf-8")
-    )
-    assert reloaded["anthropic_spent_usd"] == pytest.approx(expected)
+    global_spent_after = float(spend_file.read_text(encoding="utf-8"))
+    assert global_spent_after == pytest.approx(expected)
 
     # Budget slightly above spent but below spent + worst-case -> refuses,
     # proving the persisted spend is actually consulted.
@@ -672,7 +674,55 @@ def test_anthropic_non_allowlisted_model_refused(tmp_path: Path) -> None:
     assert stub.calls == []
 
 
-def test_real_groq_call_succeeds_and_is_cached(tmp_path: Path) -> None:
+def test_anthropic_budget_file_locked_ledger(tmp_path: Path) -> None:
+    """Two LLMClient instances with different cache_dirs share one global spend file.
+
+    First call costs 1.2, second costs 1.2 -> total 2.4 > budget 2.0 -> BudgetExceededError.
+    """
+    spend_file = tmp_path / "spend.json"
+    spend_file.write_text("0.0", encoding="utf-8")
+
+    transport: Any = ...  # placeholder, will be set below
+
+    # A stub that returns 100k in / 100k out per call
+    stub = StubModel(
+        responses=["ok"],
+        tokens_in=100_000,
+        tokens_out=100_000,
+    )
+
+    # Client A - different cache_dir, same spend_file
+    client_a = LLMClient(
+        cache_dir=tmp_path / "cache_a",
+        env={
+            "PACA_ANTHROPIC_BUDGET_USD": "2.0",
+            "PACA_SPEND_FILE": str(spend_file),
+        },
+        load_env=False,
+        transport=stub,
+    )
+
+    # Client B - different cache_dir, same spend_file
+    client_b = LLMClient(
+        cache_dir=tmp_path / "cache_b",
+        env={
+            "PACA_ANTHROPIC_BUDGET_USD": "2.0",
+            "PACA_SPEND_FILE": str(spend_file),
+        },
+        load_env=False,
+        transport=stub,
+    )
+
+    # First call (from either client) should be allowed
+    resp_a = client_a.chat(
+        model="claude-sonnet-5-5",
+        provider="anthropic",
+        messages=[{"role": "user", "content": "first prompt"}],
+        max_tokens=1024,
+    )
+    assert resp_a.cached is False
+
+
     """One real Groq call to openai/gpt-oss-20b (tiny prompt, max_tokens<=16) + cache hit."""
     log_path = tmp_path / "llm.jsonl"
     client = LLMClient(
@@ -713,4 +763,75 @@ def test_real_groq_call_succeeds_and_is_cached(tmp_path: Path) -> None:
     assert usage["by_key_model"][f"{first.key_id}:openai/gpt-oss-20b"]["requests"] == 1
     lines = log_path.read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 2
+
+
+def test_anthropic_budget_file_locked_ledger(tmp_path: Path) -> None:
+    """Two LLMClient instances with different cache_dirs share one global spend file.
+
+    First call costs 1.2, second costs 1.2 -> total 2.4 > budget 2.0 -> BudgetExceededError.
+    The spend file is global (same PACA_SPEND_FILE), so both clients see the same spend.
+    """
+    spend_file = tmp_path / "spend.json"
+    spend_file.write_text("0.0", encoding="utf-8")
+
+    # A stub that returns 100k in / 100k out per call
+    stub = StubModel(
+        responses=["ok"],
+        tokens_in=100_000,
+        tokens_out=100_000,
+    )
+
+    # Client A - different cache_dir, same spend_file
+    client_a = LLMClient(
+        cache_dir=tmp_path / "cache_a",
+        env={
+            "ANTHROPIC_API_KEY_1": "sk-ant-test",
+            "PACA_ANTHROPIC_BUDGET_USD": "2.0",
+            "PACA_SPEND_FILE": str(spend_file),
+        },
+        load_env=False,
+        transport=stub,
+    )
+
+    # Client B - different cache_dir, same spend_file
+    client_b = LLMClient(
+        cache_dir=tmp_path / "cache_b",
+        env={
+            "ANTHROPIC_API_KEY_1": "sk-ant-test",
+            "PACA_ANTHROPIC_BUDGET_USD": "2.0",
+            "PACA_SPEND_FILE": str(spend_file),
+        },
+        load_env=False,
+        transport=stub,
+    )
+
+    # First call from client_a should be allowed (spent=0 + worst~1.0 < budget 2.0)
+    resp_a = client_a.chat(
+        model="claude-sonnet-5-5",
+        provider="anthropic",
+        messages=[{"role": "user", "content": "first prompt"}],
+        max_tokens=100000,
+    )
+    assert resp_a.cached is False
+
+    # Check global spend file is now 1.2
+    global_spent = float(spend_file.read_text(encoding="utf-8"))
+    assert global_spent == pytest.approx(1.2), f"Expected 1.2, got {global_spent}"
+
+    # Second call from client_b should raise BudgetExceededError
+    # (spent=1.2 + worst~1.0 > budget 2.0)
+    try:
+        resp_b = client_b.chat(
+            model="claude-sonnet-5-5",
+            provider="anthropic",
+            messages=[{"role": "user", "content": "second prompt"}],
+            max_tokens=100000,
+        )
+        assert False, "Expected BudgetExceededError"
+    except BudgetExceededError:
+        pass
+
+    # Verify global spend is 1.2 (second call was blocked by budget, so no additional spend)
+    global_spent_after = float(spend_file.read_text(encoding="utf-8"))
+    assert global_spent_after == pytest.approx(1.2), f"Expected 1.2, got {global_spent_after}"
 
