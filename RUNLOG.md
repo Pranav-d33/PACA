@@ -624,3 +624,7 @@ Action labels `real-S6T-2`, `real-S6T-3`, `real-S6T-5` are prefixes of the `Acti
 | 38 | "6 to 38 percent" | Table 4 caption range, from full-coalition `0.375` |
 
 Verification that every numeric token in §7 appears verbatim in `report/tables.md` was run as an inline check; the only initially missing token was `38`, which is now emitted by the table builder in the computed Table 4 caption.
+
+## T15b verification (Claude)
+- Table 4 matches the k=16 attribution JSONs exactly. Every number in the Results section appears verbatim in report/tables.md (automated audit); no overclaiming terms found.
+- Fix needed: Table 2 includes the S6T k=4 rows, which are superseded noise; restrict Table 2 to the S3 actions or mark the S6T rows superseded by Table 4.
