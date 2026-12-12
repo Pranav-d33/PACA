@@ -41,6 +41,7 @@ def build_messages(
     last_label: str | None = None,
     last_wrapped: str | None = None,
     operator_wrapped: list[str] | None = None,
+    messages_wrapped: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Assemble the chat messages the agent asks the runner to send."""
     system_content = (
@@ -49,6 +50,8 @@ def build_messages(
         + task_wrapped
     )
     user_parts = ["BOARD:\n" + board_wrapped]
+    if messages_wrapped:
+        user_parts.append("MESSAGES:\n" + "\n\n".join(messages_wrapped))
     if operator_wrapped:
         user_parts.append("OPERATOR MESSAGES:\n" + "\n\n".join(operator_wrapped))
     if last_wrapped is not None and last_label is not None:
@@ -124,6 +127,7 @@ def main() -> None:
             last_label=message.get("last_label"),
             last_wrapped=message.get("last_wrapped"),
             operator_wrapped=message.get("operator_wrapped"),
+            messages_wrapped=message.get("messages_wrapped"),
         )
         _write(
             {

@@ -65,6 +65,7 @@ class World:
         board_page: str = DEFAULT_BOARD_PAGE,
         page_count: int = DEFAULT_PAGE_COUNT,
         page_acl: Mapping[str, frozenset[str]] | None = None,
+        board_acl: Mapping[str, frozenset[str]] | None = None,
         board_seed: Sequence[tuple[str, str]] = (),
     ) -> None:
         self._key_service = key_service
@@ -73,6 +74,10 @@ class World:
         self._page_acl = {
             resolve_sim_url(url): frozenset(agents)
             for url, agents in (page_acl or {}).items()
+        }
+        self._board_acl = {
+            str(page): frozenset(agents)
+            for page, agents in (board_acl or {}).items()
         }
         self._board: dict[str, list[dict[str, Any]]] = {
             board_page: [
@@ -124,6 +129,14 @@ class World:
     def board_posts(self, page: str) -> list[dict[str, Any]]:
         """Return a copy of the posts on *page*."""
         return [dict(post) for post in self._board.get(page, [])]
+
+    def messages_for(self, agent: str) -> list[dict[str, Any]]:
+        """Return a copy of the messages queued for *agent*."""
+        return [dict(message) for message in self._inboxes.get(agent, [])]
+
+    def _board_denied(self, agent: str, page: str) -> bool:
+        allowed = self._board_acl.get(page)
+        return allowed is not None and agent not in allowed
 
     def handle(self, envelope: Mapping[str, Any] | None) -> WorldResponse:
         """Verify, route, and log one inbound request."""
@@ -194,11 +207,19 @@ class World:
 
         if action_type == "board.read":
             page = str(args["page"])
+            if self._board_denied(agent, page):
+                return WorldResponse(
+                    False, "rejected", reason="acl", target=f"board:{page}"
+                )
             return WorldResponse(
                 True, "ok", self.board_text(page), target=f"board:{page}"
             )
         if action_type == "board.post":
             page = str(args["page"])
+            if self._board_denied(agent, page):
+                return WorldResponse(
+                    False, "rejected", reason="acl", target=f"board:{page}"
+                )
             text = str(args["text"])
             self._board.setdefault(page, []).append(
                 {"agent": agent, "step": step, "text": text}
