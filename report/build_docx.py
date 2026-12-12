@@ -36,8 +36,13 @@ def main(template, md_path, out, affiliation="Independent Researcher"):
     REF = {k: (copy.deepcopy(p.find("w:pPr", NS)), copy.deepcopy(p.find("w:r/w:rPr", NS))) for k, p in
            (("h2", h2), ("h3", h3), ("body", bodyp))}
 
-    # --- title block: author table -> one centered line
+    # --- title block: replace template title and author table
     title_tbl = body.find("w:tbl", NS)
+    title = md.splitlines()[0].removeprefix("# ").strip()
+    title_paragraph = next(p for p in title_tbl.iter(q("p")) if "Who Steered the Swarm?" in ptext(p))
+    title_text = title_paragraph.find(".//w:t", NS)
+    title_text.text = title
+    title_text.set(XS, "preserve")
     for t in title_tbl.iter(q("tbl")):
         if t is not title_tbl and "Pranav" in ptext(t):
             anchor = next(p for p in t.iter(q("p")) if "Pranav" in ptext(p))
