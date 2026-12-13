@@ -142,7 +142,7 @@ def main(template, md_path, out, affiliation="Independent Researcher"):
                          Id=rid, Type=f"{R}/image", Target=f"media/{fname}")
         with open(src, "rb") as f:
             f.read(16); w, h = struct.unpack(">II", f.read(8))
-        cx = int(5.0 * 914400); cy = int(cx * h / w)
+        cx = int((6.3 if 'setup' in fname else 5.0) * 914400); cy = int(cx * h / w)  # setup diagram at full text width
         p = etree.Element(q("p")); ppr = etree.SubElement(p, q("pPr")); etree.SubElement(ppr, q("jc"), {q("val"): "center"})
         p.append(etree.fromstring(f'''<w:r xmlns:w="{W}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="{R}">
