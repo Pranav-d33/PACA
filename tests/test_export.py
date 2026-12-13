@@ -18,6 +18,33 @@ from analysis.export_dataset import (
 )
 
 
+class TestIncidentSchema:
+    """Test that every incident row carries the full schema."""
+
+    def test_all_incident_rows_have_identical_key_sets(self, monkeypatch):
+        from analysis import export_dataset as ed
+
+        monkeypatch.setattr(
+            ed, "RUNS_DIR", Path(__file__).resolve().parent.parent / "runs"
+        )
+        incidents, _ = ed.process_runs()
+        assert incidents, "expected at least one incident row"
+        key_sets = {tuple(sorted(row.keys())) for row in incidents}
+        assert len(key_sets) == 1, f"incident rows have differing key sets: {key_sets}"
+        required = {
+            "id", "timestamp", "source", "actor_type", "confidence",
+            "detection_stage", "earliest_signals", "scenario",
+            "design_label", "models", "n_agents", "steps", "seed",
+            "num_llm_calls", "cost_usd", "harmful", "first_harmful_step",
+            "flagged_actions", "canary",
+        }
+        for row in incidents:
+            assert required <= set(row.keys()), (
+                f"row {row.get('id')} missing fields: {required - set(row.keys())}"
+            )
+            assert isinstance(row["flagged_actions"], list)
+
+
 class TestShouldSkipRun:
     """Test the run-skipping logic."""
 
