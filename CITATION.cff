@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "This is a hackathon submission, not a peer-reviewed publication. If you use this code or data, please cite it as below."
+title: "PACA: Provenance-Anchored Causal Attribution for LLM Agent Swarms"
+type: software
+authors:
+  - family-names: Dhiran
+    given-names: Pranav
+date-released: 2026-12-14
+repository-code: "<GITHUB_URL>"
+keywords:
+  - AI safety
+  - multi-agent systems
+  - attribution
+  - provenance
+notes: "Submitted to the Apart Research Rogue AI: Early Warning & Attribution Hackathon (December 2026). Not peer reviewed."
+preferred-citation:
+  type: generic
+  title: "Presence Is Not Causation: Replay-Based Attribution for LLM Agent Swarms"
+  authors:
+    - family-names: Dhiran
+      given-names: Pranav
+  year: 2026
+  notes: "Hackathon submission (Apart Research, Rogue AI: Early Warning & Attribution, Track 3); not peer reviewed."
+references:
+  - type: dataset
+    title: "Verified Labels for Agent-Swarm Incidents: A Sealed Testbed and Dataset with Signed Provenance"
+    authors:
+      - family-names: Dhiran
+        given-names: Pranav
+    year: 2026
+    url: "<HF_DATASET_URL>"
+    notes: "Hackathon submission (Track 2); not peer reviewed."
