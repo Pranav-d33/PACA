@@ -49,13 +49,15 @@ def main(template, md_path, out, affiliation="Independent Researcher"):
             rpr = copy.deepcopy(anchor.find("w:r/w:rPr", NS))
             ppr = copy.deepcopy(anchor.find("w:pPr", NS))
             new = []
-            for txt in ("Pranav Dhiran", affiliation):
+            for txt in ("Pranav Dhiran", affiliation, "With", "Apart Research"):  # template author block
                 p = etree.Element(q("p")); p.append(copy.deepcopy(ppr))
                 r = etree.SubElement(p, q("r")); r.append(copy.deepcopy(rpr))
                 e = etree.SubElement(r, q("t")); e.text = txt; e.set(XS, "preserve")
                 new.append(p)
             sp = new[0].find("w:pPr/w:spacing", NS)
             if sp is not None: sp.set(q("after"), "0")
+            sp = new[2].find("w:pPr/w:spacing", NS)
+            if sp is not None: sp.set(q("before"), "160"); sp.set(q("after"), "0")
             for p in reversed(new): t.addnext(p)
             t.getparent().remove(t)
             break

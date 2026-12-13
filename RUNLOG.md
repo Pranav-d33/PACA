@@ -665,3 +665,4 @@ Verification that every numeric token in §7 appears verbatim in `report/tables.
 - build_docx now links arXiv identifiers to arxiv.org/abs/<id>; all arXiv ids and URLs in both reports are linked (Track 3: 34 PDF link annotations, Track 2: 22).
 - Track 2 numeric claims traced to generated files: totals to data/SUMMARY.md; example table to report/tables.md Table 6; S8O/S5 counts to the generated harm table.
 - Citation cross-check (both directions): every in-text citation has a reference entry; removed uncited collusion.wiki entry from Track 3 (now 14 refs); added in-text citation for Gebru et al. in Track 2.
+- Added 5 verified references to docs/paca-plan.html section 15 (TRAK, Who&When, MAST, error propagation, Datasheets) instead of printing [UNVERIFIED]; AgentDrift full title from arXiv; author block now shows "With Apart Research" as in the template.
