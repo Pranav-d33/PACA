@@ -32,6 +32,7 @@ python report/build_tables.py
 
 echo "=== Making figures ==="
 python report/make_figures.py
+python report/make_setup_figure.py
 
 echo ""
 echo "All derived artifacts rebuilt from committed data."
@@ -40,4 +41,4 @@ echo "  - results/tierA_eval.csv"
 echo "  - results/real_eval.csv"
 echo "  - data/incidents.jsonl, data/actions.jsonl, data/SUMMARY.md"
 echo "  - report/tables.md"
-echo "  - report/fig_tierA.png, report/fig_s6t.png"
+echo "  - report/fig_tierA.png, report/fig_setup.png"

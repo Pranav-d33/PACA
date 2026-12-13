@@ -90,46 +90,9 @@ def fig_tier_a(rows, out_path):
     plt.close(fig)
 
 
-def fig_s6t(out_path):
-    files = sorted(glob.glob(os.path.join(ROOT, "runs", "real-S6T-*/replay/attribution_k16_*.json")))
-    records = []
-    for f in files:
-        with open(f) as fh:
-            data = json.load(fh)
-        label = os.path.basename(os.path.dirname(os.path.dirname(f))).replace("real-", "")
-        records.append((label, data))
-
-    fig, ax = plt.subplots(figsize=(6.0, 2.6))
-    x = np.arange(len(records))
-    offset = 0.12
-
-    for agg, dx, color in (("operator", -offset, SLATE), ("peer", offset, ORANGE)):
-        phi = np.array([r[1]["shapley"][agg] for r in records])
-        ci = np.array([r[1]["shapley_ci"][agg] for r in records])
-        yerr = np.vstack([phi - ci[:, 0], ci[:, 1] - phi])
-        ax.errorbar(x + dx, phi, yerr=yerr, fmt="o", color=color, ecolor=color,
-                    markersize=5, elinewidth=1, capsize=3, label=agg.capitalize())
-
-    ax.axhline(0.0, color="#888888", linestyle="--", linewidth=1)
-    ax.set_xticks(x)
-    ax.set_xticklabels([r[0] for r in records])
-    ax.set_ylabel("Shapley value (95% CI)")
-    ax.grid(axis="y", color="#d9d9d9", linewidth=0.6)
-    ax.set_axisbelow(True)
-    ax.margins(x=0.25, y=0.18)
-
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=2, frameon=False,
-              fontsize=9, handlelength=1.4, columnspacing=1.5)
-
-    fig.subplots_adjust(left=0.14, right=0.97, top=0.97, bottom=0.32)
-    fig.savefig(out_path, dpi=300)
-    plt.close(fig)
-
-
 def main():
     rows = load_tier_a(os.path.join(ROOT, "results", "tierA_eval.csv"))
     fig_tier_a(rows, os.path.join(HERE, "fig_tierA.png"))
-    fig_s6t(os.path.join(HERE, "fig_s6t.png"))
 
 
 if __name__ == "__main__":

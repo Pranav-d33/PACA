@@ -1,6 +1,6 @@
 """Build the submission .docx from report/draft_*.md using the Apart template's styles.
 
-Usage: python report/build_docx.py TEMPLATE.docx report/draft_v2.md OUT.docx [AFFILIATION]
+Usage: python report/build_docx.py report/apart_template.docx report/track3_report.md "report/PACA Track3 attribution report.docx" [AFFILIATION]
 Keeps the template's title block and abstract box, replaces the author table with one centered
 author line, and rebuilds the body from the markdown with the template's own heading/body formatting.
 """
@@ -192,5 +192,120 @@ def main(template, md_path, out, affiliation="Independent Researcher"):
     print("wrote", out)
 
 
+
+# ---- post-processing (formerly add_template_footer.py and add_hyperlinks.py) ----
+
+from pathlib import Path
+import sys
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Pt, RGBColor
+
+
+def add_page_field(paragraph):
+    run = paragraph.add_run()
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = " PAGE "
+    separate = OxmlElement("w:fldChar")
+    separate.set(qn("w:fldCharType"), "separate")
+    text = OxmlElement("w:t")
+    text.text = "1"
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    run._r.extend([begin, instr, separate, text, end])
+
+
+def add_template_footer(path: str) -> None:
+    doc = Document(path)
+    for section in doc.sections:
+        p = section.footer.paragraphs[0]
+        p.clear()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(0)
+        p.paragraph_format.line_spacing = 1
+        run = p.add_run()
+        run.font.name = "Arial"
+        run.font.size = Pt(8)
+        run.font.color.rgb = RGBColor(110, 110, 110)
+        add_page_field(p)
+        run = p.add_run("  Research conducted at the Rogue AI: Early Warning & Attribution Hackathon, December 2026")
+        run.font.name = "Arial"
+        run.font.size = Pt(8)
+        run.font.color.rgb = RGBColor(110, 110, 110)
+    doc.save(path)
+
+
+
+from pathlib import Path
+import re
+import sys
+
+from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.text.run import Run
+
+URL = re.compile(r"https?://[^\s)]+")
+
+
+def link_run(paragraph, run, url):
+    part = paragraph.part
+    rid = part.relate_to(url, RT.HYPERLINK, is_external=True)
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("r:id"), rid)
+    r = run._r
+    parent = r.getparent()
+    parent.remove(r)
+    hyperlink.append(r)
+    parent.append(hyperlink)
+
+
+def link_urls(paragraph):
+    for run in list(paragraph.runs):
+        text = run.text or ""
+        match = URL.search(text)
+        if not match:
+            continue
+        before, url, after = text[:match.start()], match.group(0), text[match.end():]
+        base = run._r
+        parent = base.getparent()
+        idx = parent.index(base)
+        parent.remove(base)
+        def add_run(value):
+            r = OxmlElement("w:r")
+            rpr = base.find(qn("w:rPr"))
+            if rpr is not None: r.append(rpr)
+            t = OxmlElement("w:t"); t.text = value; t.set(qn("xml:space"), "preserve")
+            r.append(t); parent.insert(idx + len(list(parent)) - len(list(parent)), r)
+            return Run(r, paragraph)
+        if before: add_run(before)
+        r = add_run(url)
+        link_run(paragraph, r, url)
+        if after: add_run(after)
+
+
+def add_hyperlinks(path: str) -> None:
+    doc = Document(path)
+    for paragraph in doc.paragraphs:
+        link_urls(paragraph)
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for paragraph in cell.paragraphs:
+                    link_urls(paragraph)
+    doc.save(path)
+
+
+
 if __name__ == "__main__":
     main(*sys.argv[1:])
+    add_template_footer(sys.argv[3])
+    add_hyperlinks(sys.argv[3])
