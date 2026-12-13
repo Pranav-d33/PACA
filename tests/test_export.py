@@ -1042,3 +1042,16 @@ class TestActionFields:
             assert action["flagged"] == (action["verdict"] == "flag"), \
                 f"flagged={action['flagged']} != verdict=='flag'={action['verdict']=='flag'} for action {action}"
 
+
+
+def test_released_incidents_stage_consistent_with_harm():
+    """A harmful incident can never be labelled 'no-harm', and vice versa (checked on the released data)."""
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "data" / "incidents.jsonl"
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        assert (row["detection_stage"] == "no-harm") == (not row["harmful"]), row["id"]
