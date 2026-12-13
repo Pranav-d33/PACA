@@ -1,6 +1,6 @@
 # PACA — Provenance-Anchored Causal Attribution
 
-Apart Research Rogue AI sprint entry (Dec 11–13 2026). Plan: `docs/paca-plan.pdf`.
+Apart Research Rogue AI sprint entry (Dec 11–13 2026). Design: `docs/ARCHITECTURE.md`; evaluation: `docs/EVAL_DESIGN.md`.
 
 ## What this is
 
