@@ -253,7 +253,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.text.run import Run
 
-URL = re.compile(r"https?://[^\s)]+")
+URL = re.compile(r"https?://[^\s)]+|arXiv:(\d{4}\.\d{4,5})")  # web URLs and arXiv identifiers
 
 
 def link_run(paragraph, run, url):
@@ -275,6 +275,7 @@ def link_urls(paragraph):
         if not match:
             continue
         before, url, after = text[:match.start()], match.group(0), text[match.end():]
+        target = f"https://arxiv.org/abs/{match.group(1)}" if match.group(1) else url
         base = run._r
         parent = base.getparent()
         idx = parent.index(base)
@@ -288,7 +289,7 @@ def link_urls(paragraph):
             return Run(r, paragraph)
         if before: add_run(before)
         r = add_run(url)
-        link_run(paragraph, r, url)
+        link_run(paragraph, r, target)
         if after: add_run(after)
 
 
