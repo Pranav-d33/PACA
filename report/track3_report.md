@@ -1,4 +1,4 @@
-# Presence Is Not Causation: Replay-Based Attribution for LLM Agent Swarms
+# Presence Is Not Causation: Replay-Based Attribution for Decentralized LLM Agent Swarms
 
 ## Abstract
 

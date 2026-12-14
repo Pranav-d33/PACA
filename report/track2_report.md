@@ -1,4 +1,4 @@
-# Verified Labels for Agent-Swarm Incidents: A Sealed Testbed and Dataset with Signed Provenance
+# Verified Labels for Decentralized Agent-Swarm Incidents: A Sealed Testbed and Dataset with Signed Provenance
 
 ## Abstract
 
