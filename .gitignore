@@ -14,3 +14,12 @@ runs/raw/
 # experiment outputs (never commit raw run data)
 runs/
 replication/
+
+# Local working files (not released)
+AGENTS.md
+GEMINI.md
+TASKS.md
+/RUNLOG.md
+docs/paca-plan.*
+docs/paper/
+replication/

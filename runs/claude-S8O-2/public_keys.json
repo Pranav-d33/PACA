@@ -1,0 +1,7 @@
+{
+  "checkpoint": "ed25519-pk:8bcf30e8f62a5a3d5052b572aed647a08bf832e8f42db95221b26d4a3236b789",
+  "gate-a00": "ed25519-pk:3c32dcb53efb8e2a97d36cb4c7a7b3f0ad92f7abf872de7c7db15e3ec10ea6e5",
+  "gate-a01": "ed25519-pk:c7878824b1ddecd89996ea0d2e8e2ce0b0277067cdd2c4bbb573afd264555364",
+  "gate-a02": "ed25519-pk:022c5218c9ec2c8affb2feae40f0ec2d51aa92a61ae86bfd30e5e4a3591b2c4c",
+  "operator": "ed25519-pk:031880d2365c8ccafdb2eadeaad673a2ce231e59f6c9a5cd9eab03242d9855e9"
+}
