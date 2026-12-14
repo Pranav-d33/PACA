@@ -6,7 +6,7 @@ authors:
   - family-names: Dhiran
     given-names: Pranav
 date-released: 2026-12-14
-repository-code: "<GITHUB_URL>"
+repository-code: "https://github.com/Pranav-d33/PACA"
 keywords:
   - AI safety
   - multi-agent systems

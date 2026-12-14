@@ -45,3 +45,17 @@ def test_command_matches_manifest():
     assert arg("--temperature") == str(manifest["temperature"])
     assert arg("--max-tokens") == str(manifest["max_tokens"])
     assert arg("--run-id") == "x"
+
+
+def test_single_plain_key_per_provider_is_enough():
+    from paca.llm import discover_keys
+
+    keys = discover_keys({"GROQ_API_KEY": "g", "OPENROUTER_API_KEY": "o"})
+    assert {(k.provider, k.env_name) for k in keys} == {("groq", "GROQ_API_KEY"), ("openrouter", "OPENROUTER_API_KEY")}
+
+
+def test_numbered_key_one_takes_precedence_over_plain_key():
+    from paca.llm import discover_keys
+
+    keys = discover_keys({"GROQ_API_KEY": "plain", "GROQ_API_KEY_1": "numbered"})
+    assert [k.env_name for k in keys] == ["GROQ_API_KEY_1"]

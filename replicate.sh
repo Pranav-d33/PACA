@@ -5,19 +5,21 @@
 #   ./replicate.sh verify            set up, run tests, verify all 88 signed ledgers, rebuild every
 #                                    derived file from the shipped logs and check it is unchanged
 #   ./replicate.sh attribution       re-run the replay attributions behind Tables 2, 4 and 5 on the
-#                                    shipped runs (needs GROQ keys; ~1,000 free-tier calls)
-#   ./replicate.sh experiments       re-run all 88 swarm runs from their manifests, then rebuild the
-#                                    dataset and compare counts (needs keys; see README for quotas)
+#                                    shipped runs (one free Groq key; ~1,000 calls)
+#   ./replicate.sh experiments       re-run the swarm runs from their manifests, then rebuild the
+#                                    dataset and compare counts (one free Groq key; runs on providers
+#                                    you have no key for are skipped automatically)
 #   ./replicate.sh all               verify, attribution, experiments
 #
 # Options for attribution/experiments:
 #   --dry-run            print the commands without calling any model
 #   --only S8O,S5        experiments: only these scenarios
-#   --skip-provider X    experiments: skip runs on provider X (groq, anthropic, openrouter)
+#   --skip-provider X    experiments: also skip runs on provider X (groq, anthropic, openrouter)
 #   --yes                do not ask for confirmation before spending API quota
 #
-# API keys are read from the environment, or from the file in $PACA_ENV_FILE
-# (default: ~/.paca.env, else ./.env). See .env.example for the variable names.
+# Keys: one free Groq key is enough (https://console.groq.com/keys). Put it in ./.env as
+#   GROQ_API_KEY=...
+# or export it. Keys are also read from $PACA_ENV_FILE or ~/.paca.env if present.
 # attribution/experiments never touch the shipped files: they work in a copy under
 # replication/<UTC timestamp>/.
 set -euo pipefail
@@ -84,7 +86,7 @@ load_keys() {
   local f="${PACA_ENV_FILE:-}"
   [ -z "$f" ] && { [ -f "$HOME/.paca.env" ] && f="$HOME/.paca.env" || f="$ROOT/.env"; }
   if [ -f "$f" ]; then set -a; . "$f"; set +a; echo "API keys loaded from $f"; fi
-  env | grep -q '^GROQ_API_KEY' || { [ "$DRY" = 1 ] || { echo "No GROQ_API_KEY_* set; see .env.example" >&2; exit 1; }; }
+  env | grep -q -E '^GROQ_API_KEY(_[0-9]+)?=.' || { [ "$DRY" = 1 ] || { echo "Set GROQ_API_KEY (one free key from https://console.groq.com/keys) in ./.env or the environment." >&2; exit 1; }; }
 }
 
 confirm() {
@@ -133,7 +135,15 @@ experiments() {
   local args=(--suffix=)
   [ -n "$ONLY" ] && args+=(--only "$ONLY")
   mapfile -t CMDS < <("$PY" -m analysis.run_commands "${args[@]}")
-  [ -n "$SKIP" ] && mapfile -t CMDS < <(printf '%s\n' "${CMDS[@]}" | grep -v -- "--provider $SKIP ")
+  local skip="$SKIP" p
+  for p in anthropic openrouter; do  # optional providers: skipped when no key is set
+    env | grep -q -E "^${p^^}_API_KEY(_[0-9]+)?=." || skip="$skip $p"
+  done
+  for p in $skip; do
+    local before=${#CMDS[@]}
+    mapfile -t CMDS < <(printf '%s\n' "${CMDS[@]}" | grep -v -- "--provider $p ")
+    echo "Skipping $((before - ${#CMDS[@]})) runs on $p (no ${p^^}_API_KEY set, or --skip-provider)."
+  done
   confirm "Re-running ${#CMDS[@]} swarm runs (about 24 model calls each). Groq free tier allows ~200K tokens/day per organization, so the full set takes about a day on one free key; Claude runs cost about \$0.04 each."
   workspace experiments
   cd "$WS"

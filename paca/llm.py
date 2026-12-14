@@ -267,19 +267,21 @@ def discover_keys(
             )
         )
 
-    plain_anthropic = source_env.get("ANTHROPIC_API_KEY", "").strip()
-    if plain_anthropic and "ANTHROPIC_API_KEY_1" not in numbered:
-        account_val = source_env.get("ANTHROPIC_API_KEY_ACCOUNT", "").strip()
-        account = account_val if account_val else "anthropic:ANTHROPIC_API_KEY"
-        discovered.append(
-            KeyEntry(
-                provider="anthropic",
-                env_name="ANTHROPIC_API_KEY",
-                index=1,
-                account=account,
-                _api_key=plain_anthropic,
+    # A single unnumbered key (e.g. GROQ_API_KEY) also works, unless key 1 is set.
+    for prefix, provider in _ENV_PREFIX_TO_PROVIDER.items():
+        plain_name = f"{prefix}_API_KEY"
+        plain = source_env.get(plain_name, "").strip()
+        if plain and f"{plain_name}_1" not in numbered:
+            account_val = source_env.get(f"{plain_name}_ACCOUNT", "").strip()
+            discovered.append(
+                KeyEntry(
+                    provider=provider,
+                    env_name=plain_name,
+                    index=1,
+                    account=account_val if account_val else f"{provider}:{plain_name}",
+                    _api_key=plain,
+                )
             )
-        )
 
     discovered.sort(key=lambda item: (item.provider, item.index))
     return discovered
@@ -977,7 +979,8 @@ class LLMClient:
             prefix = resolved_provider.upper()
             raise MissingAPIKeyError(
                 f"No API keys configured for provider {resolved_provider!r}. "
-                f"Set {prefix}_API_KEY_1 (and optional {prefix}_API_KEY_1_ACCOUNT) in .env."
+                f"Set {prefix}_API_KEY in .env or the environment "
+                f"(or numbered {prefix}_API_KEY_1..n for more throughput)."
             )
 
         limits = self.limits[resolved_provider]
