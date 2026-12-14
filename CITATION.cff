@@ -28,5 +28,5 @@ references:
       - family-names: Dhiran
         given-names: Pranav
     year: 2026
-    url: "<HF_DATASET_URL>"
+    url: "https://huggingface.co/datasets/luffy19/PACA-1"
     notes: "Hackathon submission (Track 2); not peer reviewed."
